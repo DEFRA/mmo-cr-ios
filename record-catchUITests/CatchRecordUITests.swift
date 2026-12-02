@@ -52,6 +52,17 @@ final class CatchRecordUITests: XCTestCase {
         return app
     }
 
+    /// Variant of `launch(_:)` for the rare case a test needs more than one `-uiTest*` seam active
+    /// at once (e.g. seeding a screen **and** forcing offline connectivity) — mirrors `launch(_:)`
+    /// exactly otherwise.
+    private func launchMultiple(_ arguments: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTestResetLanguage"] + arguments
+        app.forwardReferenceDataAPIToken()
+        app.launch()
+        return app
+    }
+
     private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
@@ -476,6 +487,67 @@ final class CatchRecordUITests: XCTestCase {
 
         // Back at Home.
         XCTAssertTrue(element(app, ID.warningBox).waitForExistence(timeout: 5))
+    }
+
+    // MARK: - Submission success — "Download PDF" (ADR-0029)
+
+    @MainActor
+    func test_submissionSuccess_showsDownloadPDFButton_belowViewRecords() {
+        let app = launch("-uiTestCatchRecordSubmissionSuccess")
+
+        let downloadButton = app.buttons["CatchRecord.submissionSuccess.downloadPDF"]
+        XCTAssertTrue(downloadButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(downloadButton.label.isEmpty, "must have a non-empty accessibility label for VoiceOver")
+    }
+
+    @MainActor
+    func test_submissionSuccess_tappingDownloadPDF_opensTheShareSheet() {
+        let app = launch("-uiTestCatchRecordSubmissionSuccess")
+
+        let downloadButton = app.buttons["CatchRecord.submissionSuccess.downloadPDF"]
+        XCTAssertTrue(downloadButton.waitForExistence(timeout: 5))
+        downloadButton.tap()
+
+        // The system share sheet is a separate process; assert on its well-known "Copy"/"Cancel"
+        // row rather than any app-owned identifier.
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func test_submissionSuccess_whenOffline_tappingDownloadPDF_showsOfflineError_withoutOpeningShareSheet() {
+        let app = launchMultiple(["-uiTestCatchRecordSubmissionSuccess", "-uiTestOffline"])
+
+        let downloadButton = app.buttons["CatchRecord.submissionSuccess.downloadPDF"]
+        XCTAssertTrue(downloadButton.waitForExistence(timeout: 5))
+        downloadButton.tap()
+
+        XCTAssertTrue(element(app, "CatchRecord.submissionSuccess.downloadPDF.error").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.otherElements["ActivityListView"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func test_submissionSuccess_whenDownloadFails_showsGenericError_andRetryStillWorks() {
+        let app = launch("-uiTestCatchRecordSubmissionSuccessDownloadFails")
+
+        let downloadButton = app.buttons["CatchRecord.submissionSuccess.downloadPDF"]
+        XCTAssertTrue(downloadButton.waitForExistence(timeout: 5))
+        downloadButton.tap()
+
+        let errorBanner = element(app, "CatchRecord.submissionSuccess.downloadPDF.error")
+        XCTAssertTrue(errorBanner.waitForExistence(timeout: 5))
+
+        // The same button is the retry action — tapping it again re-attempts (and fails again,
+        // deterministically, since the stub connector is still configured to fail).
+        downloadButton.tap()
+        XCTAssertTrue(errorBanner.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func test_submissionSaved_neverShowsDownloadPDFButton() {
+        let app = launch("-uiTestCatchRecordSubmissionSaved")
+
+        XCTAssertTrue(element(app, "CatchRecord.submissionSaved.panel").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["CatchRecord.submissionSuccess.downloadPDF"].exists)
     }
 
     // MARK: - Select gear — variable (per-trip) measurement conditional reveal

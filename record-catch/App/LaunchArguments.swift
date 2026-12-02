@@ -46,6 +46,14 @@ struct LaunchArguments {
         case catchRecordRemoveGear = "-uiTestCatchRecordRemoveGear"
         case catchRecordCheckYourAnswers = "-uiTestCatchRecordCheckYourAnswers"
         case catchRecordSubmissionSuccess = "-uiTestCatchRecordSubmissionSuccess"
+        /// Same seed as `.catchRecordSubmissionSuccess`, but `CatchRecordServicesFactory` wires the
+        /// stub connector to fail `downloadSubmissionArtifact` (ADR-0029) — for UI testing the
+        /// "Download PDF" button's generic error banner/retry without a real network dependency.
+        case catchRecordSubmissionSuccessDownloadFails = "-uiTestCatchRecordSubmissionSuccessDownloadFails"
+        /// Seeds the offline "Your catch record has been recorded" screen directly — used only to
+        /// regression-test that it never grows a "Download PDF" button (ADR-0029 only added that
+        /// button to `.submissionSuccess`, never to this always-offline counterpart).
+        case catchRecordSubmissionSaved = "-uiTestCatchRecordSubmissionSaved"
 
         // Connectivity (ADR-0019): forces the offline banner on deterministically, without
         // relying on Airplane Mode or simulator network conditioning in CI.

@@ -174,10 +174,17 @@ struct UITestRootView<ProductionRoot: View>: View {
                 initialRoute: .removeGear(vessel: "ACHILLES", referenceNumber: "A1234520260727150815"),
                 favouriteGears: removeGearFavouriteGears
             )
-        } else if launchArguments.contains(.catchRecordSubmissionSuccess) {
+        } else if launchArguments.contains(.catchRecordSubmissionSuccess) || launchArguments.contains(.catchRecordSubmissionSuccessDownloadFails) {
             // Seeds straight to the final "Submitted" screen, for UI testing the confirmation
-            // panel and "View your catch records" action without driving the whole journey by hand.
-            CatchRecordHostView(initialRoute: .submissionSuccess(referenceNumber: "A1234520260727150815"))
+            // panel and "View your catch records" action without driving the whole journey by
+            // hand. `-uiTestCatchRecordSubmissionSuccessDownloadFails` seeds the identical screen,
+            // but `CatchRecordServicesFactory` wires the stub connector to fail the PDF download
+            // (ADR-0029) so the "Download PDF" error banner can be UI tested deterministically.
+            CatchRecordHostView(initialRoute: .submissionSuccess(referenceNumber: "A1234520260727150815", receipt: .uiTestFixture))
+        } else if launchArguments.contains(.catchRecordSubmissionSaved) {
+            // Seeds straight to the offline "Your catch record has been recorded" screen, used only
+            // to regression-test that it never shows a "Download PDF" button (ADR-0029).
+            CatchRecordHostView(initialRoute: .submissionSaved(referenceNumber: "A1234520260727150815"))
         } else if launchArguments.contains(.home) {
             RootTabView()
         } else if launchArguments.contains(.homePaged) {

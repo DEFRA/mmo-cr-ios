@@ -105,8 +105,12 @@ enum CatchRecordRoute: Hashable {
     case checkYourAnswers(referenceNumber: String)
     /// The final "Your catch record has been submitted" screen, reached once the (stubbed)
     /// submission API call succeeds. Carries the reference number so it can be shown in the
-    /// green confirmation panel; "View your catch records" returns to Home (`popToRoot()`).
-    case submissionSuccess(referenceNumber: String)
+    /// green confirmation panel, and the submission's `SubmissionReceiptLocator` (ADR-0029) — `nil`
+    /// only in the defensive case where the coordinator could not resolve one (see
+    /// `CatchRecordSubmissionCoordinator.makeReceiptLocator`) — so `SubmissionSuccessView`'s
+    /// "Download PDF" button knows what to download, or hides itself when there is nothing it can
+    /// download; "View your catch records" returns to Home (`popToRoot()`).
+    case submissionSuccess(referenceNumber: String, receipt: SubmissionReceiptLocator?)
     /// Shown instead of `submissionSuccess` when `checkYourAnswers`'s "Accept and submit trip
     /// details" is confirmed while the device has no connectivity (BR-SUB-008/AC10/AC11): the
     /// record stays saved on-device and is **not** submitted. Carries the reference number so it

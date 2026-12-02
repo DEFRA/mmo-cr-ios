@@ -40,6 +40,7 @@
 			membershipExceptions = (
 				Core/Networking/ConnectivityMonitoring.swift,
 				Core/Networking/ReferenceData/ReferenceDataSyncStatusEnvironment.swift,
+				Features/Common/Components/ActivityShareSheet.swift,
 				Features/Common/Components/CrownLogoHeader.swift,
 				Features/Common/Components/Disclosure/ExpandableHelpSection.swift,
 				Features/Common/Components/Form/PrimaryButton.swift,

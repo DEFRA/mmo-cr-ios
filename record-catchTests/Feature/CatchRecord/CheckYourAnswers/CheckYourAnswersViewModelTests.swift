@@ -305,7 +305,7 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
 
         await sut.submit()
 
-        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber)])
+        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber, receipt: .uiTestFixture)])
         XCTAssertEqual(queue.enqueuedLocalIDs, [draft.localID], "the record must always be enqueued before any send attempt")
         XCTAssertEqual(queue.submitNowCallCount, 1)
     }
@@ -351,7 +351,7 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
         await sut.submit()
 
         XCTAssertFalse(sut.submitFailed)
-        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber)])
+        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber, receipt: .uiTestFixture)])
     }
 
     func test_isSubmitting_isFalseAfterSubmitCompletes() async {
@@ -408,6 +408,6 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
 
         await sut.submit() // no `isOnline:` argument — must still take the online path
 
-        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber)])
+        XCTAssertEqual(router.path, [.submissionSuccess(referenceNumber: referenceNumber, receipt: .uiTestFixture)])
     }
 }

@@ -6,7 +6,7 @@ import XCTest
 /// configured per test (including changed between calls, to exercise a retry-after-failure flow).
 @MainActor
 private final class MockCatchRecordSubmissionQueue: CatchRecordSubmissionQueuing {
-    var submitNowOutcome: CatchRecordSubmissionOutcome = .submitted
+    var submitNowOutcome: CatchRecordSubmissionOutcome = .submitted(.uiTestFixture)
     private(set) var enqueuedLocalIDs: [UUID] = []
     private(set) var submitNowCallCount = 0
     /// Simulates a slow in-flight send so `test_submit_whileAlreadySubmitting_...` can observe two
@@ -299,7 +299,7 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
     func test_submit_whenOnline_andQueueSubmitsSuccessfully_pushesSubmissionSuccess_andEnqueuesFirst() async {
         let router = CatchRecordRouter()
         let queue = MockCatchRecordSubmissionQueue()
-        queue.submitNowOutcome = .submitted
+        queue.submitNowOutcome = .submitted(.uiTestFixture)
         let draft = populatedDraft()
         let sut = CheckYourAnswersViewModel(referenceNumber: referenceNumber, router: router, draft: draft, submissionQueue: queue)
 
@@ -347,7 +347,7 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
         XCTAssertTrue(router.path.isEmpty)
 
         // User is back online; retapping "Accept and submit trip details" now succeeds.
-        queue.submitNowOutcome = .submitted
+        queue.submitNowOutcome = .submitted(.uiTestFixture)
         await sut.submit()
 
         XCTAssertFalse(sut.submitFailed)
@@ -403,7 +403,7 @@ final class CheckYourAnswersViewModelTests: XCTestCase {
     func test_submit_isOnline_defaultsToTrue_soExistingCallersAreUnaffected() async {
         let router = CatchRecordRouter()
         let queue = MockCatchRecordSubmissionQueue()
-        queue.submitNowOutcome = .submitted
+        queue.submitNowOutcome = .submitted(.uiTestFixture)
         let sut = CheckYourAnswersViewModel(referenceNumber: referenceNumber, router: router, draft: populatedDraft(), submissionQueue: queue)
 
         await sut.submit() // no `isOnline:` argument — must still take the online path

@@ -32,6 +32,10 @@ nonisolated protocol CatchRecordServicing: Sendable {
     func submit(catchRecordId: String, expectedVersion: Int, idempotencyKey: String?) async throws -> SubmissionResponseDTO
     func listSubmissions(catchRecordId: String) async throws -> SubmissionsListResponseDTO
     func startEdit(catchRecordId: String, expectedVersion: Int, idempotencyKey: String?) async throws -> StandardSaveResponseDTO
+    /// Downloads one immutable submission artifact's binary body (ADR-0029). `type` is almost
+    /// always `.pdf` in practice (the only artifact this app's UI currently surfaces), but `.json`
+    /// is accepted too since the route itself supports both.
+    func downloadSubmissionArtifact(catchRecordId: String, submissionNumber: Int, type: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload
 }
 
 /// Production implementation. See the file-level doc comment for how closely this mirrors
@@ -180,9 +184,21 @@ nonisolated struct CatchRecordService: CatchRecordServicing {
         )
         return try await transport.send(request, decoder: decoder) { try self.decoder.decode(StandardSaveResponseDTO.self, from: $0) }
     }
-}
 
-/// Fixture-backed double for future call sites/tests, following the same "real + stub pair"
+    func downloadSubmissionArtifact(catchRecordId: String, submissionNumber: Int, type: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload {
+        try CatchRecordRequestValidation.validateResourceID(catchRecordId)
+        try CatchRecordRequestValidation.validateSubmissionNumber(submissionNumber)
+        let token = await transport.resolvedToken()
+        let request = makeCatchRecordRequest(
+            route: .downloadSubmissionArtifact(catchRecordId: catchRecordId, submissionNumber: submissionNumber, type: type),
+            baseURL: configuration.baseURL,
+            bearerToken: token
+        )
+        let acceptedContentTypes: Set<String> = type == .pdf ? ["application/pdf"] : ["application/json"]
+        let binaryResponse = try await transport.sendExpectingBinary(request, decoder: decoder, accepting: acceptedContentTypes)
+        return SubmissionArtifactDownload(binaryResponse)
+    }
+}
 /// pattern as `StubReferenceDataClient`.
 nonisolated struct StubCatchRecordService: CatchRecordServicing {
     var listResponse: CatchRecordListResponseDTO?
@@ -191,6 +207,7 @@ nonisolated struct StubCatchRecordService: CatchRecordServicing {
     var historyResponse: CatchRecordHistoryResponseDTO?
     var submissionResponse: SubmissionResponseDTO?
     var submissionsListResponse: SubmissionsListResponseDTO?
+    var artifactDownload: SubmissionArtifactDownload?
     var error: APIError?
 
     func listCatchRecords(limit _: Int? = nil, status _: PersistedCatchRecordStatus? = nil) async throws -> CatchRecordListResponseDTO {
@@ -250,9 +267,13 @@ nonisolated struct StubCatchRecordService: CatchRecordServicing {
         if let saveResponse { return saveResponse }
         throw APIError.response(status: 503, details: nil)
     }
-}
 
-/// Used whenever the Catch Recording Service's base URL is not yet configured for this stage (see
+    func downloadSubmissionArtifact(catchRecordId _: String, submissionNumber _: Int, type _: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload {
+        if let error { throw error }
+        if let artifactDownload { return artifactDownload }
+        throw APIError.response(status: 404, details: nil)
+    }
+}
 /// `CatchRecordServicesFactory`/ADR-0025) — every method throws `APIError.invalidConfiguration`
 /// rather than crashing or guessing a wrong address.
 nonisolated struct FailingCatchRecordService: CatchRecordServicing {
@@ -293,6 +314,10 @@ nonisolated struct FailingCatchRecordService: CatchRecordServicing {
     }
 
     func startEdit(catchRecordId _: String, expectedVersion _: Int, idempotencyKey _: String? = nil) async throws -> StandardSaveResponseDTO {
+        throw APIError.invalidConfiguration
+    }
+
+    func downloadSubmissionArtifact(catchRecordId _: String, submissionNumber _: Int, type _: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload {
         throw APIError.invalidConfiguration
     }
 }

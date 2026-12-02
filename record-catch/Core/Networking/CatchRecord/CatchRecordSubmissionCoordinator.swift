@@ -5,7 +5,11 @@ import SwiftUI
 /// `CatchRecordSubmissionQueuing.submitNow(localID:timeout:)`).
 nonisolated enum CatchRecordSubmissionOutcome: Equatable, Sendable {
     /// The backend accepted the submission. Safe to show the green "submitted" confirmation.
-    case submitted
+    /// Carries the identifiers needed to later download this submission's PDF receipt (ADR-0029) —
+    /// `nil` only in the defensive case where neither the submit response's own `artifacts` nor its
+    /// `progress.numberOfSubmissions` could resolve a submission number (should not happen on the
+    /// real path; see `CatchRecordSubmissionCoordinator.makeReceiptLocator`).
+    case submitted(SubmissionReceiptLocator?)
     /// Not yet submitted — genuinely offline, a retryable failure, the Catch Recording Service not
     /// (yet) being reachable/configured for this stage (`APIError.invalidConfiguration` —
     /// see `isRetryableForSubmission`), or the attempt did not finish within its timeout. None of
@@ -85,7 +89,7 @@ final class AlwaysSucceedingCatchRecordSubmissionQueue: CatchRecordSubmissionQue
 
     func submitNow(localID: UUID, timeout _: TimeInterval) async -> CatchRecordSubmissionOutcome {
         try? await draftStore.markSubmissionSucceeded(localID: localID, submittedVersion: nil)
-        return .submitted
+        return .submitted(.uiTestFixture)
     }
 
     func flushPending() async {
@@ -304,35 +308,72 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         do {
             let submission = try await service.submit(catchRecordId: serverID, expectedVersion: version, idempotencyKey: idempotencyKey)
             try? await draftStore.markSubmissionSucceeded(localID: localID, submittedVersion: submission.standard.version)
-            return .submitted
+            let locator = Self.makeReceiptLocator(
+                catchRecordId: serverID,
+                artifacts: submission.artifacts,
+                numberOfSubmissions: submission.standard.progress.numberOfSubmissions
+            )
+            return .submitted(locator)
         } catch let apiError as APIError where apiError.isConflict && allowConflictRetry {
-            guard let resolvedVersion = try await resolveConflict(localID: localID, serverID: serverID) else {
+            switch try await resolveConflict(localID: localID, serverID: serverID) {
+            case .alreadySubmitted(let locator):
                 // The backend already shows this record as submitted — a previous attempt's
                 // response was lost in transit, not a genuine conflict. Nothing left to send.
-                return .submitted
+                return .submitted(locator)
+            case .retry(let resolvedVersion):
+                return try await submitWithConflictRetry(
+                    localID: localID,
+                    serverID: serverID,
+                    version: resolvedVersion,
+                    idempotencyKey: idempotencyKey,
+                    allowConflictRetry: false
+                )
             }
-            return try await submitWithConflictRetry(
-                localID: localID,
-                serverID: serverID,
-                version: resolvedVersion,
-                idempotencyKey: idempotencyKey,
-                allowConflictRetry: false
-            )
         }
     }
 
-    /// Fetches the record's current state after a `409` conflict. Returns its live version to
-    /// retry with, or `nil` when the backend already shows it as `submitted` — in which case the
-    /// record is marked submitted locally (matching the backend) and the caller sends nothing
-    /// further.
-    private func resolveConflict(localID: UUID, serverID: String) async throws -> Int? {
+    /// The two ways a `409`-triggered re-fetch of the record's current state can resolve (ADR-0028
+    /// "Conflict handling", extended by ADR-0029 to also carry the receipt locator through the
+    /// already-submitted path).
+    private enum ConflictResolution {
+        case retry(version: Int)
+        case alreadySubmitted(SubmissionReceiptLocator?)
+    }
+
+    /// Fetches the record's current state after a `409` conflict. Returns `.retry` with its live
+    /// version, or `.alreadySubmitted` (carrying a best-effort receipt locator) when the backend
+    /// already shows it as `submitted` — in which case the record is marked submitted locally
+    /// (matching the backend) and the caller sends nothing further.
+    private func resolveConflict(localID: UUID, serverID: String) async throws -> ConflictResolution {
         let current = try await service.retrieveCatchRecord(catchRecordId: serverID)
         if current.record.status == .submitted {
             try? await draftStore.markSubmissionSucceeded(localID: localID, submittedVersion: current.record.version)
-            return nil
+            let locator = Self.makeReceiptLocator(
+                catchRecordId: current.record.id,
+                artifacts: current.record.artifacts,
+                numberOfSubmissions: current.record.numberOfSubmissions
+            )
+            return .alreadySubmitted(locator)
         }
         try? await draftStore.recordServerProgress(localID: localID, serverID: serverID, version: current.record.version)
-        return current.record.version
+        return .retry(version: current.record.version)
+    }
+
+    /// Resolves the `SubmissionReceiptLocator` for a just-(re)confirmed submission (ADR-0029):
+    /// prefers the submission number the response's own `PDF_RECEIPT` artifact metadata carries,
+    /// falling back to `numberOfSubmissions` (the count after this submission, which equals this
+    /// submission's own number) when no matching artifact entry is present. `nil` only in the
+    /// defensive case where neither source yields a usable (≥1) submission number — the caller then
+    /// hides the "Download PDF" button rather than offering a download that cannot succeed.
+    private static func makeReceiptLocator(
+        catchRecordId: String,
+        artifacts: [ArtifactMetadataDTO],
+        numberOfSubmissions: Int
+    ) -> SubmissionReceiptLocator? {
+        let submissionNumber = artifacts.first { $0.type == .pdfReceipt }?.submissionNumber
+            ?? (numberOfSubmissions > 0 ? numberOfSubmissions : nil)
+        guard let submissionNumber else { return nil }
+        return SubmissionReceiptLocator(catchRecordId: catchRecordId, submissionNumber: submissionNumber)
     }
 
     /// A non-sensitive, machine-readable fallback code for `markSubmissionFailed(errorCode:)` when

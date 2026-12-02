@@ -125,6 +125,26 @@ final class CatchRecordServiceDoublesTests: XCTestCase {
         XCTAssertEqual(result, saveResponse)
     }
 
+    func test_stub_downloadSubmissionArtifact_returnsConfiguredDownload() async throws {
+        let sut = StubCatchRecordService(artifactDownload: .samplePDF)
+
+        let result = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+
+        XCTAssertEqual(result, .samplePDF)
+    }
+
+    func test_stub_downloadSubmissionArtifact_throwsNotFound_whenNoResponseConfigured() async {
+        let sut = StubCatchRecordService()
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected a 404 fallback")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isNotFound)
+        } catch {
+            XCTFail("Expected APIError, got \(error)")
+        }
+    }
+
     // MARK: - FailingCatchRecordService — every method throws .invalidConfiguration, nothing else happens
 
     func test_failing_everyMethod_throwsInvalidConfiguration() async {
@@ -140,6 +160,7 @@ final class CatchRecordServiceDoublesTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await sut.submit(catchRecordId: "cr-1", expectedVersion: 1, idempotencyKey: nil)) { XCTAssertEqual($0 as? APIError, .invalidConfiguration) }
         await XCTAssertThrowsErrorAsync(try await sut.listSubmissions(catchRecordId: "cr-1")) { XCTAssertEqual($0 as? APIError, .invalidConfiguration) }
         await XCTAssertThrowsErrorAsync(try await sut.startEdit(catchRecordId: "cr-1", expectedVersion: 1, idempotencyKey: nil)) { XCTAssertEqual($0 as? APIError, .invalidConfiguration) }
+        await XCTAssertThrowsErrorAsync(try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)) { XCTAssertEqual($0 as? APIError, .invalidConfiguration) }
     }
 
     // MARK: - Fixtures

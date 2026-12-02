@@ -140,9 +140,25 @@ journey, or showing submission history) is a separate, future change.
 - No behavioural or visual change ships to users in this change; it is purely additive, internal
   infrastructure.
 
+## Addendum (2026-12) — dev base URL confirmed
+
+The Catch Recording Service's **dev**-stage base URL is now confirmed as
+`https://mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-record-service` — the same CDP
+gateway host as the reference-data connector (ADR-0018), under the `/catch-record-service` path prefix
+instead of `/reference-data-service`. Set via `CR_APP_CFG_CATCH_RECORD_API_BASE_URL` in
+`Config/Local.xcconfig` (local) and the `dev` GitHub Environment variable of the same name (release
+pipeline, ci-cd.instructions.md). Test/Prod stage addresses remain unconfirmed; `Config/app-config.schema.json`
+keeps this key `required: false` until they are.
+
+Also addressed alongside the first real submissions against this dev environment (see ADR-0028 addendum
+"Safe retries against a real backend"): the connector's `Idempotency-Key` bound is now `1...200`
+characters (not `256`), matching the service's own documented/enforced limit
+(`MAX_IDEMPOTENCY_KEY_LENGTH` in its `idempotency-key.js`) rather than the app's earlier, looser guess.
+
 ## Open questions (for a future change)
 
-- Confirm the Catch Recording Service's real base URL per stage with the backend team.
+- ~~Confirm the Catch Recording Service's real base URL per stage with the backend team~~ — confirmed for
+  dev (see addendum above); Test/Prod still pending.
 - ~~Confirm the Entra API scope string~~ — confirmed for dev: the Catch Recording Service has its own, separate Entra app registration exposing the `access_as_user` scope (`api://8bc065bf-046f-4d18-834a-753b325e5221/access_as_user`), distinct from the sign-in client ID. Still confirm the Test/Prod stages' app-id-uris with the Entra tenant team once those registrations exist.
 - Confirm whether `If-Match` really expects a bare digit or a quoted entity tag (§5).
 - Confirm `Trip.dateStarted`/`dateEnded`'s real wire shape (date-only vs date-time) — currently

@@ -115,17 +115,25 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         private(set) var replaceCallCount = 0
         private(set) var submitCallCount = 0
         private(set) var retrieveCallCount = 0
+        private(set) var abandonDraftCallCount = 0
         private(set) var idempotencyKeysSeen: [String?] = []
         /// The `expectedVersion` each `submit` call was made with, in call order — used to assert
         /// the queue reuses `replaceCatchRecord`'s own returned version, never a stale one.
         private(set) var submitExpectedVersionsSeen: [Int] = []
         private(set) var replaceExpectedVersionsSeen: [Int] = []
+        /// When set, `createDraft` suspends until the test calls `gate.open()` — simulates a
+        /// slow/hanging network call so the timeout-race and single-flight tests can deterministically
+        /// observe an attempt that is still in progress.
+        var createDraftGate: AsyncGate?
 
         func listCatchRecords(limit _: Int? = nil, status _: PersistedCatchRecordStatus? = nil) async throws -> CatchRecordListResponseDTO {
             CatchRecordListResponseDTO(items: [], limit: 20, count: 0)
         }
 
         func createDraft(vesselId _: String, catchRecordReference _: String?, idempotencyKey: String?) async throws -> StandardSaveResponseDTO {
+            if let createDraftGate {
+                await createDraftGate.wait()
+            }
             createDraftCallCount += 1
             idempotencyKeysSeen.append(idempotencyKey)
             return try createDraftResult.get()
@@ -148,7 +156,9 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
             try createDraftResult.get()
         }
 
-        func abandonDraft(catchRecordId _: String, expectedVersion _: Int) async throws {}
+        func abandonDraft(catchRecordId _: String, expectedVersion _: Int) async throws {
+            abandonDraftCallCount += 1
+        }
 
         func history(catchRecordId _: String, limit _: Int? = nil) async throws -> CatchRecordHistoryResponseDTO {
             throw APIError.invalidConfiguration
@@ -224,10 +234,14 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(service.submitExpectedVersionsSeen, [7], "submit must use replace's returned version, not createDraft's")
     }
 
-    func test_submitNow_reusesTheSameIdempotencyKey_forCreateDraftAndSubmit() async throws {
+    /// `createDraft` reuses the stored per-cycle key as-is (the backend scopes draft creation as
+    /// its own operation), but `submit`'s own key is **version-suffixed** (`ADR-0028` addendum
+    /// "Safe retries against a real backend") — the backend rejects a key reused with a different
+    /// `expectedVersion`, so a legitimate retry against a newly-resolved version needs its own key.
+    func test_submitNow_derivesASeparateVersionSuffixedKey_forSubmit_fromTheStoredCreateKey() async throws {
         let service = SpyCatchRecordService()
         service.createDraftResult = .success(makeSaveResponse())
-        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.replaceResult = .success(makeSaveResponse(version: 5))
         service.submitResult = .success(makeSubmissionResponse())
         let sut = makeSUT(service: service)
         let draft = makeDraft()
@@ -236,8 +250,10 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         _ = await sut.submitNow(localID: draft.localID, timeout: 5)
 
         XCTAssertEqual(service.idempotencyKeysSeen.count, 2)
-        XCTAssertNotNil(service.idempotencyKeysSeen[0])
-        XCTAssertEqual(service.idempotencyKeysSeen[0], service.idempotencyKeysSeen[1])
+        let createKey = try XCTUnwrap(service.idempotencyKeysSeen[0])
+        let submitKey = try XCTUnwrap(service.idempotencyKeysSeen[1])
+        XCTAssertNotEqual(createKey, submitKey, "submit must not reuse create's bare key once a version is known")
+        XCTAssertEqual(submitKey, "\(createKey):v5", "submit's key must be version-suffixed with the version it actually submits against")
     }
 
     func test_submitNow_whenAlreadyHasAServerID_doesNotCreateASecondDraft() async throws {
@@ -252,12 +268,16 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         _ = await sut.submitNow(localID: draft.localID, timeout: 5) // first attempt creates the server record
 
         // A second "Accept and submit" (an amendment re-submission) must reuse the existing server
-        // record rather than creating a duplicate.
+        // record rather than creating a duplicate — and, per ADR-0028 addendum "Safe retries", must
+        // first reconcile against the backend's live state rather than trusting the cached version.
+        service.retrieveResult = .success(makeRetrieveResponse(status: .draft, version: 9))
         await sut.enqueue(draft)
         _ = await sut.submitNow(localID: draft.localID, timeout: 5)
 
         XCTAssertEqual(service.createDraftCallCount, 1)
+        XCTAssertEqual(service.retrieveCallCount, 1, "the retry must reconcile against the live server state before replacing")
         XCTAssertEqual(service.replaceCallCount, 2)
+        XCTAssertEqual(service.replaceExpectedVersionsSeen.last, 9, "replace must use the live version, never a stale cached one")
         XCTAssertEqual(service.submitCallCount, 2)
         let summaries = try await draftStore.allRecords()
         XCTAssertEqual(summaries.first?.submissionCount, 2)
@@ -583,6 +603,239 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let pendingIDs = try await draftStore.pendingSubmissionLocalIDs()
         XCTAssertTrue(pendingIDs.isEmpty)
+    }
+
+    // MARK: - submitNow's timeout (ADR-0028 addendum "Safe retries against a real backend")
+
+    /// The core timeout-race regression test: the original `withTaskGroup`-based race could not
+    /// actually return early, because a task group cannot exit its scope until every child task —
+    /// including the one awaiting the slow send — has completed. This asserts `submitNow` returns
+    /// `.queued` promptly once its timeout elapses, **without** cancelling the underlying attempt.
+    func test_submitNow_whenAttemptExceedsTimeout_returnsQueued_promptly_andTheAttemptLaterCompletes() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        let gate = AsyncGate()
+        service.createDraftGate = gate
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse())
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let startedAt = Date()
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 0.05)
+        let elapsed = Date().timeIntervalSince(startedAt)
+
+        XCTAssertEqual(outcome, .queued)
+        XCTAssertLessThan(elapsed, 2.0, "submitNow must return once its timeout elapses, never block on the still-running send")
+
+        // Let the blocked attempt finish; `flushPending` must *join* it (never start a duplicate),
+        // and it must resolve to Submitted once it does.
+        gate.open()
+        await sut.flushPending()
+
+        XCTAssertEqual(service.createDraftCallCount, 1, "only one createDraft call total — the timed-out attempt kept running, it was never abandoned or duplicated")
+        let summaries = try await draftStore.allRecords()
+        XCTAssertEqual(summaries.first?.displayStatus, .submitted)
+    }
+
+    // MARK: - Single-flight: never send the same record twice at once (ADR-0028 addendum)
+
+    /// `flushPending` must join an attempt `submitNow` already has in flight for the same record,
+    /// never start a second, duplicate one — asserted deterministically via `AsyncGate`'s
+    /// `waitUntilEntered()` rather than a `Task.sleep`-based race (testing.instructions.md).
+    func test_flushPending_whileSubmitNowIsAlreadySendingTheSameRecord_joinsIt_neverStartsASecondAttempt() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        let gate = AsyncGate()
+        service.createDraftGate = gate
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse())
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        async let submitNowOutcome = sut.submitNow(localID: draft.localID, timeout: 5)
+        await gate.waitUntilEntered() // the submitNow attempt is now blocked inside createDraft
+        async let flushTask: Void = sut.flushPending()
+
+        gate.open()
+        let (outcome, _) = await (submitNowOutcome, flushTask)
+
+        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(service.createDraftCallCount, 1, "flushPending must join the in-flight attempt, never start a second createDraft")
+        XCTAssertEqual(service.submitCallCount, 1)
+    }
+
+    /// A record left in the `sending` queue state (e.g. the app was killed mid-attempt) must still
+    /// be picked up by the next `flushPending()` — `pendingSubmissionLocalIDs()` already includes it
+    /// (ADR-0028), this locks the behaviour in against the single-flight changes above.
+    func test_flushPending_recoversARecordLeftInTheSendingState() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse())
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+        try await draftStore.markSending(localID: draft.localID) // simulate the interrupted previous attempt
+
+        await sut.flushPending()
+
+        let summaries = try await draftStore.allRecords()
+        XCTAssertEqual(summaries.first?.displayStatus, .submitted)
+    }
+
+    // MARK: - Drafts are local-only: a permanently-failed attempt abandons its server DRAFT (ADR-0028 addendum)
+
+    func test_submitNow_whenPermanentFailureFollowsAnEarlierServerCreate_abandonsTheServerDraft_andClearsServerProgress() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse(version: 1))
+        // The server DRAFT is created successfully, but the attempt then fails permanently (e.g. an
+        // unresolvable business-rule/validation failure) — the server-side DRAFT must not be left
+        // behind, since drafts are local-only by design.
+        service.replaceResult = .failure(APIError.invalidRequest(reason: "oversize payload"))
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .failedPermanently)
+        XCTAssertEqual(service.abandonDraftCallCount, 1, "the server DRAFT this attempt created must be abandoned once reverted to Draft")
+
+        // Re-enqueuing (as a later "Accept and submit" retry would) generates a fresh idempotency
+        // key; the server identifiers recorded by the abandoned attempt must already be cleared,
+        // so the next real attempt starts a genuinely fresh server DRAFT rather than reusing one
+        // that no longer exists.
+        await sut.enqueue(draft)
+        let progress = try await draftStore.submissionProgress(localID: draft.localID)
+        XCTAssertNil(progress?.serverID)
+        XCTAssertNil(progress?.serverVersion)
+    }
+
+    /// The abandon call failing (e.g. the record was already abandoned, or its version moved) must
+    /// never change the outcome the user sees — it is genuinely best-effort.
+    func test_submitNow_whenAbandoningTheServerDraftFails_stillResolvesPermanently_withoutThrowing() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse(version: 1))
+        service.replaceResult = .failure(APIError.invalidRequest(reason: "oversize payload"))
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .failedPermanently)
+        let pendingIDs = try await draftStore.pendingSubmissionLocalIDs()
+        XCTAssertTrue(pendingIDs.isEmpty)
+    }
+
+    // MARK: - Safe retries against the live server state (ADR-0028 addendum)
+
+    /// A retry of an earlier attempt cycle whose submit response was lost in transit (the backend
+    /// actually accepted it) must resolve as submitted from the live-state check alone — never
+    /// replaying `replaceCatchRecord` against an already-submitted record.
+    func test_submitNow_retryOfAnEarlierCycle_whenBackendAlreadyShowsSubmitted_resolvesAsSubmitted_withoutReplaying() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse(version: 1))
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .failure(APIError.offline) // first attempt: submit fails, stays queued
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        service.retrieveResult = .success(makeRetrieveResponse(status: .submitted, version: 3))
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(service.replaceCallCount, 1, "no replay of replace on the retry once the live state already shows submitted")
+        let summaries = try await draftStore.allRecords()
+        XCTAssertEqual(summaries.first?.displayStatus, .submitted)
+    }
+
+    // MARK: - IDEMPOTENCY_REQUEST_IN_PROGRESS (ADR-0028 addendum)
+
+    /// A `409` whose decoded error code is `IDEMPOTENCY_REQUEST_IN_PROGRESS` (the backend is still
+    /// processing an identical, already-in-flight request) must be treated as retryable — left
+    /// queued — never consumed by the conflict-retry path or misclassified as permanent.
+    func test_submitNow_whenSubmitReturnsIdempotencyRequestInProgress_returnsQueued_neverFailedPermanently() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse(version: 1))
+        service.replaceResult = .success(makeSaveResponse(version: 2))
+        service.submitResult = .failure(APIError.response(
+            status: 409,
+            details: APIErrorDetails(code: "IDEMPOTENCY_REQUEST_IN_PROGRESS", traceId: nil, dataset: nil, retryable: nil)
+        ))
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .queued)
+        XCTAssertEqual(service.retrieveCallCount, 0, "must not attempt the conflict-retrieve-and-retry path for an in-progress request — simply stay queued")
+        let pendingIDs = try await draftStore.pendingSubmissionLocalIDs()
+        XCTAssertEqual(pendingIDs, [draft.localID])
+    }
+}
+
+/// Deterministic async gate used by `CatchRecordSubmissionCoordinatorTests` to simulate a
+/// slow/hanging network call without a flaky `Task.sleep`-based race (testing.instructions.md
+/// "avoid flaky timing"). `wait()` suspends until `open()` is called (or returns immediately if
+/// already open); `waitUntilEntered()` lets a test deterministically sequence a second action
+/// against a call that is already blocked inside `wait()`.
+private final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var hasEntered = false
+    private var openContinuation: CheckedContinuation<Void, Never>?
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        lock.lock()
+        hasEntered = true
+        let enteredContinuationToResume = enteredContinuation
+        enteredContinuation = nil
+        if isOpen {
+            lock.unlock()
+            enteredContinuationToResume?.resume()
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            openContinuation = continuation
+            lock.unlock()
+            enteredContinuationToResume?.resume()
+        }
+    }
+
+    func waitUntilEntered() async {
+        lock.lock()
+        if hasEntered {
+            lock.unlock()
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            enteredContinuation = continuation
+            lock.unlock()
+        }
+    }
+
+    func open() {
+        lock.lock()
+        isOpen = true
+        let continuationToResume = openContinuation
+        openContinuation = nil
+        lock.unlock()
+        continuationToResume?.resume()
     }
 }
 

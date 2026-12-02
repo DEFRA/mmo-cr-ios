@@ -51,7 +51,8 @@ struct RecordCatchApp: App {
     @State private var connectivityMonitor: any ConnectivityMonitoring
 
     // Local session / offline biometric re-entry (ADR-0009), now backed by real Entra
-    // authentication with a 7-day offline grace period (ADR-0022). All of that composition-root
+    // authentication with a 14-day offline grace period (ADR-0022, amended 2026-12). All of that
+    // composition-root
     // wiring and decision logic lives in `RootSessionCoordinator`, which is unit-tested in its own
     // right. Built in `init()` (not a `@State` default expression) so it can share the *same*
     // `connectivityMonitor` instance constructed just above, rather than standing up a second

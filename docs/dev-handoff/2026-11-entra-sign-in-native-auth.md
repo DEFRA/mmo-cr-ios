@@ -10,7 +10,9 @@
 The Sign In screen went from a **UI-only demo** (tapping "Sign in" always succeeded, regardless of what was typed) to **real email + password authentication** against **Microsoft Entra External ID** (a CIAM tenant), using Microsoft's **MSAL Native Authentication** SDK — no in-app browser, no redirect. Alongside that:
 
 - Sign-in now calls out to Entra, handles loading/error states, and clears the password from memory after every attempt.
-- A **7-day offline grace period** lets a previously-verified user keep using the app without connectivity; past that, they're bounced back to Sign In.
+- A **14-day offline grace period** (extended from 7 days in 2026-12, briefly 10 days, approved
+  by Daniele — see ADR-0022's addenda) lets a previously-verified user keep using the app without
+  connectivity; past that, they're bounced back to Sign In.
 - A background silent-session check runs at launch and on returning to the foreground, so an expired/revoked session is caught without blocking the UI.
 - **Settings → Sign out is now real** — it actually signs out of Entra and clears all local session state, rather than just closing a dialog.
 - Email format validation was added (previously presence-only).
@@ -23,7 +25,7 @@ The Sign In screen went from a **UI-only demo** (tapping "Sign in" always succee
 | `MSALNativeAuthenticator.swift` | The one real, MSAL-backed implementation. Ported from the sibling `entra-id-poc` repo. Maps every credential-revealing MSAL failure to one generic `.invalidCredentials` outcome (security-critical, 100%-covered). Also contains `NotConfiguredAuthenticator` (used when `EntraConfiguration` can't resolve) and the `.make(connectivityMonitor:)` factory. |
 | `EntraConfiguration.swift` | Reads/validates `ENTRA_CLIENT_ID` (GUID-shaped) and `ENTRA_TENANT_SUBDOMAIN` (hostname-label-shaped) from the `MMOCRAppConfig` Info.plist dictionary (ADR-0020). Throws `.notConfigured` if either is missing/malformed — **no fallback to another tenant**. |
 | `FakeAuthenticator.swift` | In-memory test/preview double, plus `UITestStubAuthenticator` — the `-uiTestAuthStub` seam XCUITests use so they never touch a real Entra tenant. Reserved stub emails: `invalid@example.com` → invalid credentials, `offline@example.com` → network error, `slow@example.com` → succeeds after a short delay. |
-| `OfflineAccessPolicy.swift` | Pure, stateless 7-day grace-period decision (`OfflineAccessPolicy.current`). No I/O — trivially unit-tested. |
+| `OfflineAccessPolicy.swift` | Pure, stateless 14-day grace-period decision (`OfflineAccessPolicy.current`; extended from 7 days in 2026-12, briefly 10 days). No I/O — trivially unit-tested. |
 | `SessionVerificationStore.swift` | Keychain-backed store for *when* the session was last verified online — **never a token**. `KeychainSessionVerificationStore` (real) / `InMemorySessionVerificationStore` (tests). |
 
 ## 3. Changed files — what and why
@@ -97,7 +99,7 @@ These are allow-listed in `Config/app-config.schema.json` and get written into t
 Recorded in ADR-0022's Consequences section, for awareness only:
 
 1. **Self-service password reset** ("Forgotten your password?" stays an inert link) — separate ticket.
-2. **Wrap the biometric re-entry secret around the real Entra refresh token** instead of today's opaque locally-generated value — partially addressed by the new 7-day offline grace period, but the re-entry secret itself is unchanged.
+2. **Wrap the biometric re-entry secret around the real Entra refresh token** instead of today's opaque locally-generated value — partially addressed by the 14-day offline grace period (extended from 7 days in 2026-12, briefly 10 days), but the re-entry secret itself is unchanged.
 3. **A protected backend API access-token scope** — not attempted; the PoC's self-referencing scope approach failed and wasn't repeated. Test this in isolation before building anything on top of it, once a backend scope exists.
 
 ## 5. New localisation keys
@@ -116,4 +118,4 @@ Added via `scripts/add_entra_signin_strings.py` (idempotent — safe to re-run, 
 - **Automated:** `fastlane test` — currently 1233/1233 passing, including the new `EntraConfigurationTests` and `OfflineAccessPolicyTests`.
 - **Manual, without a real tenant:** run the app with no `Config/Local.xcconfig` Entra values set — confirm Sign In shows the generic service-unavailable error on submit, and that it never crashes or silently "succeeds".
 - **Manual, with a real tenant:** fill in `Config/Local.xcconfig` (§4.3), run, and sign in with a real Entra External ID test account. Confirm: correct password signs in; wrong password shows the generic "invalid credentials" message (not a Microsoft-specific one); turning on Airplane Mode before submitting shows the network message; Settings → Sign out returns you to the Sign In screen and a subsequent app relaunch does **not** silently reopen the session.
-- **Offline grace period:** sign in once online, then go offline and relaunch within 7 days — should fall through to the existing app-lock/home flow. Force the device clock forward past 7 days (or adjust `OfflineAccessPolicy.current` locally for testing) to confirm it falls back to Sign In.
+- **Offline grace period:** sign in once online, then go offline and relaunch within 14 days — should fall through to the existing app-lock/home flow. Force the device clock forward past 14 days (or adjust `OfflineAccessPolicy.current` locally for testing) to confirm it falls back to Sign In.

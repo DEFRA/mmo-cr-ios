@@ -203,6 +203,41 @@ Self-service password reset is now built — see ADR-0027. Two changes to this A
 - **§8**: "Forgotten your password?" is no longer an inert link; it opens the password-reset
   journey described in ADR-0027.
 
+## Addendum (2026-12, first revision): offline grace period extended to 10 days
+
+- **§5**: `OfflineAccessPolicy.current` changes from `.gracePeriod(days: 7)` to
+  `.gracePeriod(days: 10)` (product decision, approved by Daniele, 2026-12). The decision logic,
+  clock-tamper handling (a future-dated `lastVerified` is still never treated as fresh) and
+  Keychain storage in `SessionVerificationStore` are unchanged.
+- **Accepted risk:** a lost/stolen device that stays offline retains (biometric-gated, if the user
+  has opted in) access for up to 10 days after its last online verification, since Entra-side
+  session revocation only takes effect once the device reconnects. Mitigations already in place:
+  ADR-0009 app-lock; MDM remote wipe/lock is DEFRA mobile-standard territory for lost devices.
+- **Tenant dependency, to be confirmed with the Entra tenant team:** any Conditional Access
+  sign-in frequency configured on this app registration should be set to **at least 10 days** (a
+  shorter value doesn't break security, but would force users back to Sign In sooner than the
+  advertised offline window once they reconnect); and the configured user flow must remain
+  "Email with password", not an email one-time-passcode flow (that flow issues 24-hour refresh
+  tokens rather than the default 90-day one). Entra's refresh-token lifetime itself
+  (90 days' inactivity by default) is not configurable — see Microsoft Learn, *Refresh tokens* and
+  *Configurable token lifetimes* (linked in References).
+- **Superseded by the second revision below (same day) — the 10-day figure never shipped.**
+
+## Addendum (2026-12, second revision): offline grace period extended again, to 14 days
+
+- **§5**: `OfflineAccessPolicy.current` changes again, from `.gracePeriod(days: 10)` to
+  `.gracePeriod(days: 14)` (product decision, approved by Daniele, 2026-12 — superseding the first
+  revision above before it shipped). Decision logic, clock-tamper handling and Keychain storage
+  remain unchanged.
+- **Accepted risk (updated):** a lost/stolen device that stays offline now retains (biometric-gated,
+  if the user has opted in) access for up to **14 days** after its last online verification. Same
+  mitigations apply (ADR-0009 app-lock; MDM remote wipe/lock for lost devices) — the risk is simply
+  larger in proportion to the longer window.
+- **Tenant dependency (updated):** any Conditional Access sign-in frequency configured on this app
+  registration should be set to **at least 14 days**, and the "Email with password" (not
+  one-time-passcode) flow requirement still applies — see the first revision above for the
+  reasoning, which is otherwise unchanged.
+
 ## References
 
 - `entra-id-poc/TECHNICAL-DOCUMENTATION.md` (this repository's sibling PoC), §§2–10.

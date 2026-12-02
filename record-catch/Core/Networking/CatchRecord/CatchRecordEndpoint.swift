@@ -126,10 +126,12 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
     /// download, which asks for `application/pdf` first but still accepts a JSON error body (the
     /// service's error responses are always JSON — see `CatchRecordErrorEnvelope`) — ADR-0029 §3.
     var acceptHeader: String {
-        if case .downloadSubmissionArtifact = self {
+        switch self {
+        case .downloadSubmissionArtifact:
             return "application/pdf, application/json;q=0.5"
+        default:
+            return "application/json"
         }
-        return "application/json"
     }
 
     /// A per-route request timeout override, or `nil` to use the `HTTPPerforming` client's own
@@ -137,10 +139,12 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
     /// must resolve to a definite state, never an indefinite wait) rather than relying on whatever
     /// the shared `URLSession` configuration happens to default to for every other route.
     var timeoutInterval: TimeInterval? {
-        if case .downloadSubmissionArtifact = self {
+        switch self {
+        case .downloadSubmissionArtifact:
             return 30
+        default:
+            return nil
         }
-        return nil
     }
 }
 

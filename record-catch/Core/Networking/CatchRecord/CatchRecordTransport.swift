@@ -181,12 +181,14 @@ nonisolated enum CatchRecordRequestValidation {
         }
     }
 
-    /// `Idempotency-Key`, when supplied, must be `1...256` characters — the service's own
-    /// documented bound.
+    /// `Idempotency-Key`, when supplied, must be `1...200` characters — matches the service's own
+    /// documented/enforced limit (`MAX_IDEMPOTENCY_KEY_LENGTH` in its `idempotency-key.js`), not the
+    /// app's earlier, looser `256` guess (see ADR-0028 addendum "Safe retries against a real
+    /// backend").
     static func validateIdempotencyKey(_ key: String?) throws {
         guard let key else { return }
-        guard (1...256).contains(key.count) else {
-            throw APIError.invalidRequest(reason: "Idempotency-Key must be 1 to 256 characters, got \(key.count)")
+        guard (1...200).contains(key.count) else {
+            throw APIError.invalidRequest(reason: "Idempotency-Key must be 1 to 200 characters, got \(key.count)")
         }
     }
 

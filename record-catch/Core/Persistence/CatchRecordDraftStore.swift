@@ -154,6 +154,12 @@ protocol CatchRecordDraftStoring {
     /// Records the server id/version returned by `createDraft`/`replaceCatchRecord`, without
     /// otherwise changing the record's queue/backend status.
     func recordServerProgress(localID: UUID, serverID: String, version: Int) async throws
+    /// Clears a record's server-side identity (`serverID`/`serverVersion`) without otherwise
+    /// changing its queue/backend status — used after a submission attempt is reverted to Draft
+    /// once its server-side DRAFT has been abandoned (see `CatchRecordSubmissionCoordinator`,
+    /// ADR-0028 addendum "Safe retries"), so a drafts-are-local-only record never keeps pointing at
+    /// a server record that no longer exists. A no-op if `localID` is unknown.
+    func clearServerProgress(localID: UUID) async throws
     /// Marks a record's submission as having been accepted by the backend: clears the queue
     /// state, records the backend status as `.submitted`, increments `submissionCount` (so a
     /// second successful submission of the same record resolves to **Amended** — AC5), and clears
@@ -293,6 +299,13 @@ final class SwiftDataCatchRecordDraftStore: CatchRecordDraftStoring {
         try await updateEntity(localID: localID) {
             $0.serverID = serverID
             $0.serverVersion = version
+        }
+    }
+
+    func clearServerProgress(localID: UUID) async throws {
+        try await updateEntity(localID: localID) {
+            $0.serverID = nil
+            $0.serverVersion = nil
         }
     }
 
@@ -469,6 +482,11 @@ final class InMemoryCatchRecordDraftStore: CatchRecordDraftStoring {
     func recordServerProgress(localID: UUID, serverID: String, version: Int) async throws {
         records[localID]?.serverID = serverID
         records[localID]?.serverVersion = version
+    }
+
+    func clearServerProgress(localID: UUID) async throws {
+        records[localID]?.serverID = nil
+        records[localID]?.serverVersion = nil
     }
 
     func markSubmissionSucceeded(localID: UUID, submittedVersion: Int?) async throws {

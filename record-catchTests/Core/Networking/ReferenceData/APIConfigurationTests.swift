@@ -157,4 +157,70 @@ final class APIConfigurationTests: XCTestCase {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
         }
     }
+
+    // MARK: Trailing-slash stripping (defensive — every route builder appends its own leading `/`)
+
+    /// A pasted config value carrying a trailing slash (e.g. `.../catch-record-service/`) must not
+    /// survive into `baseURL` — every route builder (`CatchRecordEndpoint`/`ReferenceDataEndpoint`)
+    /// appends its own leading-`/`-prefixed path segments, so a trailing slash left in would produce
+    /// a doubled `//` in every assembled request URL.
+    func test_init_stripsASingleTrailingSlash_fromTheBaseURL() throws {
+        let bundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service/")
+
+        let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://api.example.com/catch-record-service")
+    }
+
+    /// Defensive: strips *every* trailing slash, not just one, in case of a doubled paste.
+    func test_init_stripsMultipleTrailingSlashes_fromTheBaseURL() throws {
+        let bundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service///")
+
+        let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://api.example.com/catch-record-service")
+    }
+
+    /// A base URL with no path at all (bare host) is left unchanged — there is no trailing slash to
+    /// strip, and the result must still be usable as a base for route assembly.
+    func test_init_leavesABareHostURL_unchanged() throws {
+        let bundle = makeBundle(apiBaseURL: "https://api.example.com")
+
+        let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://api.example.com")
+    }
+
+    /// End-to-end: a catch-record route built against a trailing-slash base URL assembles to the
+    /// same single-slash path as one built against the already-clean equivalent (see
+    /// `CatchRecordEndpointTests` for the route-builder's own coverage of this join).
+    func test_init_trailingSlashBaseURL_assemblesTheSameCatchRecordRoute_asACleanOne() throws {
+        let trailingSlashBundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service/")
+        let cleanBundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service")
+
+        let trailingSlashConfiguration = try APIConfiguration(bundle: trailingSlashBundle, allowsInsecureHTTP: false)
+        let cleanConfiguration = try APIConfiguration(bundle: cleanBundle, allowsInsecureHTTP: false)
+
+        let trailingSlashRequest = makeCatchRecordRequest(route: .listCatchRecords(limit: nil, status: nil), baseURL: trailingSlashConfiguration.baseURL, bearerToken: nil)
+        let cleanRequest = makeCatchRecordRequest(route: .listCatchRecords(limit: nil, status: nil), baseURL: cleanConfiguration.baseURL, bearerToken: nil)
+
+        XCTAssertEqual(trailingSlashRequest.url, cleanRequest.url)
+        XCTAssertEqual(trailingSlashRequest.url?.absoluteString, "https://api.example.com/catch-record-service/v1/catch-records")
+    }
+
+    /// Same end-to-end check for a reference-data route, confirming the stripping fix benefits both
+    /// connectors that share `APIConfiguration` (ADR-0018/ADR-0025).
+    func test_init_trailingSlashBaseURL_assemblesTheSameReferenceDataRoute_asACleanOne() throws {
+        let trailingSlashBundle = makeBundle(apiBaseURL: "https://api.example.com/reference-data-service/")
+        let cleanBundle = makeBundle(apiBaseURL: "https://api.example.com/reference-data-service")
+
+        let trailingSlashConfiguration = try APIConfiguration(bundle: trailingSlashBundle, allowsInsecureHTTP: false)
+        let cleanConfiguration = try APIConfiguration(bundle: cleanBundle, allowsInsecureHTTP: false)
+
+        let trailingSlashRequest = makeReferenceDataRequest(baseURL: trailingSlashConfiguration.baseURL, dataset: .vessels, bearerToken: nil)
+        let cleanRequest = makeReferenceDataRequest(baseURL: cleanConfiguration.baseURL, dataset: .vessels, bearerToken: nil)
+
+        XCTAssertEqual(trailingSlashRequest.url, cleanRequest.url)
+        XCTAssertEqual(trailingSlashRequest.url?.absoluteString, "https://api.example.com/reference-data-service/api/v1/reference-data/vessels")
+    }
 }

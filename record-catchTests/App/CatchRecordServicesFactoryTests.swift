@@ -2,10 +2,13 @@
 //  CatchRecordServicesFactoryTests.swift
 //  record-catchTests
 //
-//  Covers `CatchRecordServicesFactory.make` (ADR-0025): the test bundle's `Info.plist` has no
-//  `CATCH_RECORD_API_BASE_URL` entry, so `APIConfiguration(key:)` always throws here, exercising
-//  the `Failing*` fallback branch the factory exists to provide a safe degradation for — mirrors
-//  `ReferenceDataSyncCoordinatorTests`'s "misconfigured Info.plist" factory test.
+//  Covers `CatchRecordServicesFactory.make` (ADR-0025). Every test here injects an explicit
+//  `configuration` closure (never the default, `Bundle.main`-resolving one): the test bundle's own
+//  `Info.plist` is written by the same "Inject app config (Debug)" build phase as the app, so
+//  whether `CATCH_RECORD_API_BASE_URL` happens to be configured there depends on the developer's
+//  `Config/Local.xcconfig` — not something a hermetic unit test should assume either way (ADR-0025
+//  addendum, testing.instructions.md). Mirrors `ReferenceDataSyncCoordinatorTests`'s "misconfigured
+//  Info.plist" factory test, but via an explicit fake bundle rather than the ambient one.
 //
 
 import XCTest
@@ -15,7 +18,11 @@ import XCTest
 final class CatchRecordServicesFactoryTests: XCTestCase {
 
     func test_make_whenBaseURLNotConfigured_returnsFailingServices() async {
-        let services = CatchRecordServicesFactory.make(authenticator: { FakeAuthenticator() })
+        let services = CatchRecordServicesFactory.make(
+            authenticator: { FakeAuthenticator() },
+            isUITesting: false,
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+        )
 
         await XCTAssertThrowsErrorAsync(try await services.catchRecords.retrieveCatchRecord(catchRecordId: "cr-1")) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -34,7 +41,11 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         // to its own `Failing*` double rather than any category silently succeeding because it
         // was wired differently. `MSALAccessTokenProviderTests` separately proves the bridge
         // itself resolves the shared session's token correctly once a base URL is configured.
-        let services = CatchRecordServicesFactory.make(authenticator: { FakeAuthenticator() })
+        let services = CatchRecordServicesFactory.make(
+            authenticator: { FakeAuthenticator() },
+            isUITesting: false,
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+        )
 
         XCTAssertTrue(services.catchRecords is FailingCatchRecordService)
         XCTAssertTrue(services.vesselFavourites is FailingVesselFavouritesService)
@@ -75,5 +86,12 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
 
     private static func configuredBundle() -> InfoDictionaryProviding {
         FakeInfoDictionary(values: ["MMOCRAppConfig": ["CATCH_RECORD_API_BASE_URL": "https://example.invalid"]])
+    }
+
+    /// A deliberately empty `Info.plist` double — no `MMOCRAppConfig` entry at all — so
+    /// `APIConfiguration(key:)` always throws `.invalidConfiguration` regardless of what
+    /// `Bundle.main`'s own (developer/CI-dependent) config actually contains.
+    private static func unconfiguredBundle() -> InfoDictionaryProviding {
+        FakeInfoDictionary(values: [:])
     }
 }

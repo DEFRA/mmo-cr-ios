@@ -332,6 +332,29 @@ final class SwiftDataCatchRecordDraftStoreTests: XCTestCase {
         XCTAssertEqual(progress?.serverVersion, 3)
     }
 
+    /// `clearServerProgress` (ADR-0028 addendum "Safe retries" — used after a permanently-failed
+    /// attempt abandons its server-side DRAFT, since drafts are local-only) must clear both
+    /// `serverID` and `serverVersion`, so a later attempt starts a genuinely fresh server record
+    /// rather than reusing one that no longer exists.
+    func test_clearServerProgress_clearsServerIDAndVersion() async throws {
+        let store = try makeStore()
+        let draft = CatchRecordDraft()
+        try await store.enqueueForSubmission(draft)
+        try await store.recordServerProgress(localID: draft.localID, serverID: "server-1", version: 3)
+
+        try await store.clearServerProgress(localID: draft.localID)
+
+        let progress = try await store.submissionProgress(localID: draft.localID)
+        XCTAssertNil(progress?.serverID)
+        XCTAssertNil(progress?.serverVersion)
+    }
+
+    /// A no-op for an unknown `localID` — never throws.
+    func test_clearServerProgress_forUnknownLocalID_doesNothing() async throws {
+        let store = try makeStore()
+        try await store.clearServerProgress(localID: UUID()) // should not throw
+    }
+
     func test_markSubmissionSucceeded_withSubmittedVersion_recordsItAsTheNewServerVersion() async throws {
         let (store, context) = try makeStoreWithContext()
         let draft = CatchRecordDraft()

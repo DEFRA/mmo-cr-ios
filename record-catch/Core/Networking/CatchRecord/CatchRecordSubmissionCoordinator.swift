@@ -125,6 +125,13 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
     private let isOnline: () -> Bool
     private var isFlushing = false
     private var flushAgainRequested = false
+    /// Every submission attempt currently running, keyed by `localID` — so a reconnect-triggered
+    /// `flushPending()` and a user-triggered `submitNow(localID:timeout:)` for the *same* record
+    /// never start two independent attempts at once (ADR-0028 addendum "Safe retries"): a second
+    /// caller simply joins the one already in flight. Each task is deliberately **not** a
+    /// structured child of `submitNow`'s own task tree — see `raceAgainstTimeout(sendTask:timeout:)`
+    /// for why that distinction is what makes the timeout race actually work.
+    private var inFlightSubmissions: [UUID: Task<CatchRecordSubmissionOutcome, Never>] = [:]
 
     init(
         service: CatchRecordServicing,
@@ -142,25 +149,16 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         try? await draftStore.enqueueForSubmission(draft)
     }
 
+    /// Attempts to send the already-queued record for `localID` right now, waiting up to
+    /// `timeout` seconds for a definite result before falling back to `.queued`. The underlying
+    /// attempt (tracked in `inFlightSubmissions`) is never cancelled when the timeout wins — it
+    /// keeps running in the background and resolves the queue normally once it finishes, exactly as
+    /// if a later `flushPending()` trigger had started it (see the addendum in ADR-0028 for why the
+    /// original `withTaskGroup`-based race could not actually honour this).
     func submitNow(localID: UUID, timeout: TimeInterval = 20) async -> CatchRecordSubmissionOutcome {
         guard isOnline() else { return .queued }
-        return await withTaskGroup(of: CatchRecordSubmissionOutcome?.self) { group in
-            group.addTask { await self.attemptSubmission(localID: localID) }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(timeout, 0) * 1_000_000_000))
-                return nil
-            }
-            for await result in group {
-                if let result {
-                    group.cancelAll()
-                    return result
-                }
-            }
-            // The timeout branch finished first (returned `nil`): the attempt is still running in
-            // the background and will complete via the normal queue/flush path — truthful, never
-            // claims success it hasn't confirmed.
-            return .queued
-        }
+        let sendTask = inFlightTask(for: localID)
+        return await Self.raceAgainstTimeout(sendTask: sendTask, timeout: timeout)
     }
 
     func flushPending() async {
@@ -172,13 +170,70 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         isFlushing = true
         let ids = (try? await draftStore.pendingSubmissionLocalIDs()) ?? []
         for localID in ids {
-            _ = await attemptSubmission(localID: localID)
+            // Joins an already in-flight attempt for this record (e.g. one started by
+            // `submitNow(localID:timeout:)` just before connectivity was restored) rather than
+            // starting a second, duplicate one.
+            _ = await inFlightTask(for: localID).value
         }
         isFlushing = false
         lastFlushCompletedAt = Date()
         if flushAgainRequested {
             flushAgainRequested = false
             await flushPending()
+        }
+    }
+
+    /// Returns the already-running attempt for `localID`, or starts a new one — the single choke
+    /// point that makes every caller (`submitNow`/`flushPending`) share one attempt per record at a
+    /// time. The returned `Task` is intentionally **unstructured** (a plain `Task { }`, never a
+    /// child of a task group or `async let`): callers that stop waiting on it early (the timeout
+    /// branch of `raceAgainstTimeout`) must never block on, or force cancellation of, its remaining
+    /// work.
+    private func inFlightTask(for localID: UUID) -> Task<CatchRecordSubmissionOutcome, Never> {
+        if let existing = inFlightSubmissions[localID] {
+            return existing
+        }
+        let task = Task { [weak self] () -> CatchRecordSubmissionOutcome in
+            guard let self else { return .queued }
+            let outcome = await self.attemptSubmission(localID: localID)
+            await self.clearInFlightTask(for: localID)
+            return outcome
+        }
+        inFlightSubmissions[localID] = task
+        return task
+    }
+
+    private func clearInFlightTask(for localID: UUID) {
+        inFlightSubmissions[localID] = nil
+    }
+
+    /// Races an already-started, unstructured `sendTask` against a `timeout`-second sleep, without
+    /// ever forcing `submitNow` to wait for `sendTask` once the timeout has won.
+    ///
+    /// Deliberately **not** implemented with `withTaskGroup`: a task group's scope cannot exit until
+    /// every child task it spawned has completed, so wrapping `await sendTask.value` in a group
+    /// child task would still block this function until the send itself finished — exactly the bug
+    /// this replaces (see ADR-0028 addendum). A `CheckedContinuation` resumed at most once by
+    /// whichever of two independent, unstructured `Task`s finishes first has no such requirement:
+    /// the loser keeps running to completion on its own, entirely decoupled from this function
+    /// having already returned.
+    private static func raceAgainstTimeout(
+        sendTask: Task<CatchRecordSubmissionOutcome, Never>,
+        timeout: TimeInterval
+    ) async -> CatchRecordSubmissionOutcome {
+        await withCheckedContinuation { (continuation: CheckedContinuation<CatchRecordSubmissionOutcome, Never>) in
+            let box = SingleResumeBox(continuation)
+
+            Task {
+                let outcome = await sendTask.value
+                box.resume(with: outcome)
+            }
+
+            Task {
+                let timeoutNanoseconds = UInt64(max(timeout, 0) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+                box.resume(with: .queued)
+            }
         }
     }
 
@@ -190,11 +245,11 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         try? await draftStore.markSending(localID: localID)
 
         guard let payload = try? await draftStore.loadDraft(localID: localID) else {
-            try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: "missing_local_draft")
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "missing_local_draft")
             return .failedPermanently
         }
         guard let progress = try? await draftStore.submissionProgress(localID: localID) else {
-            try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: "missing_queue_progress")
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "missing_queue_progress")
             return .failedPermanently
         }
 
@@ -204,28 +259,15 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         do {
             replacement = try CatchRecordPayloadMapper.map(payload: payload, vessel: resolvedVessel)
         } catch let mappingError as CatchRecordMappingError {
-            try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: mappingError.errorCode)
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: mappingError.errorCode)
             return .failedPermanently
         } catch {
-            try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: "mapping_unknown_error")
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "mapping_unknown_error")
             return .failedPermanently
         }
 
         do {
-            let (serverID, version) = try await ensureServerRecord(
-                localID: localID,
-                progress: progress,
-                payload: payload,
-                replacement: replacement
-            )
-            return try await sendReplacementAndSubmit(
-                localID: localID,
-                serverID: serverID,
-                version: version,
-                replacement: replacement,
-                idempotencyKey: progress.idempotencyKey,
-                allowConflictRetry: true
-            )
+            return try await submitAgainstServerRecord(localID: localID, progress: progress, payload: payload, replacement: replacement)
         } catch let apiError as APIError {
             // Root-cause fix: a misconfigured/unreachable Catch Recording Service
             // (`APIError.invalidConfiguration` — e.g. `CATCH_RECORD_API_BASE_URL` not yet set for
@@ -244,15 +286,25 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
             // automatically once the app's normal silent-session-refresh/re-sign-in flow restores
             // a valid token — never reverted to Draft for an auth problem (ADR-0028 "Auth
             // handling").
-            let isRetryableForSubmission = apiError.isRetryable || apiError == .invalidConfiguration || apiError.isUnauthorized
-            try? await draftStore.markSubmissionFailed(
-                localID: localID,
-                permanent: !isRetryableForSubmission,
-                errorCode: apiError.errorCode ?? Self.fallbackErrorCode(for: apiError)
-            )
-            return isRetryableForSubmission ? .queued : .failedPermanently
+            //
+            // A `409` carrying `IDEMPOTENCY_REQUEST_IN_PROGRESS` means the backend is still
+            // processing an identical, already-in-flight request from a previous attempt of this
+            // same cycle (e.g. a response that hasn't come back yet before this device gave up and
+            // retried) — also nothing the user caused, so it is retried like any other transient
+            // failure rather than treated as a genuine version conflict or a permanent failure
+            // (ADR-0028 addendum "Safe retries against a real backend").
+            let isRetryableForSubmission = apiError.isRetryable
+                || apiError == .invalidConfiguration
+                || apiError.isUnauthorized
+                || Self.isIdempotencyRequestInProgress(apiError)
+            if isRetryableForSubmission {
+                try? await draftStore.markSubmissionFailed(localID: localID, permanent: false, errorCode: apiError.errorCode ?? Self.fallbackErrorCode(for: apiError))
+                return .queued
+            }
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: apiError.errorCode ?? Self.fallbackErrorCode(for: apiError))
+            return .failedPermanently
         } catch {
-            try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: "submission_unknown_error")
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "submission_unknown_error")
             return .failedPermanently
         }
     }
@@ -266,6 +318,52 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         return await vesselProvider.vessel(named: name)
     }
 
+    /// Ensures a server-side record exists for `localID` (creating one if this is the first attempt
+    /// of this submission cycle), then replaces and submits it — reconciling against the backend's
+    /// **live** state first whenever a server record from an earlier attempt already exists (ADR-0028
+    /// addendum "Safe retries"), so a retry never trusts a cached version that may have moved, or
+    /// wrongly re-submits a record the backend already accepted.
+    private func submitAgainstServerRecord(
+        localID: UUID,
+        progress: CatchRecordSubmissionProgress,
+        payload: CatchRecordDraftPayload,
+        replacement: CompleteReplacementPayload
+    ) async throws -> CatchRecordSubmissionOutcome {
+        if let serverID = progress.serverID, let version = progress.serverVersion {
+            switch try await resolveConflict(localID: localID, serverID: serverID) {
+            case .alreadySubmitted(let locator):
+                // The backend already shows this record as submitted — a previous attempt's
+                // response was lost in transit, not a genuine retry target. Nothing left to send,
+                // and nothing left on the server to abandon.
+                return .submitted(locator)
+            case .retry(let liveVersion):
+                return try await sendReplacementAndSubmit(
+                    localID: localID,
+                    serverID: serverID,
+                    version: liveVersion,
+                    replacement: replacement,
+                    idempotencyKey: progress.idempotencyKey,
+                    allowConflictRetry: true
+                )
+            }
+        }
+
+        let created = try await service.createDraft(
+            vesselId: replacement.vessel.id,
+            catchRecordReference: payload.catchRecordReference,
+            idempotencyKey: progress.idempotencyKey
+        )
+        try? await draftStore.recordServerProgress(localID: localID, serverID: created.id, version: created.version)
+        return try await sendReplacementAndSubmit(
+            localID: localID,
+            serverID: created.id,
+            version: created.version,
+            replacement: replacement,
+            idempotencyKey: progress.idempotencyKey,
+            allowConflictRetry: true
+        )
+    }
+
     /// Replaces the record's content, then submits it — reusing the version `replaceCatchRecord`
     /// itself returns for `submit`'s own `If-Match` (never the stale version `createDraft`/a
     /// previous attempt returned — see ADR-0028 "Version handling": the service bumps the version
@@ -276,7 +374,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         serverID: String,
         version: Int,
         replacement: CompleteReplacementPayload,
-        idempotencyKey: String?,
+        idempotencyKey: String,
         allowConflictRetry: Bool
     ) async throws -> CatchRecordSubmissionOutcome {
         let replaced = try await service.replaceCatchRecord(catchRecordId: serverID, expectedVersion: version, payload: replacement)
@@ -291,22 +389,28 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
     }
 
     /// Submits the already-replaced record, retrying **once**, against a freshly retrieved
-    /// version, if the backend reports a `409` conflict (another session/device moved the
+    /// version, if the backend reports a genuine `409` conflict (another session/device moved the
     /// record's version between this attempt's replace and submit) — bounded so a persistent
     /// conflict still resolves definitively rather than looping forever (ADR-0028 "Conflict
     /// handling"). A replace-side conflict is not separately retried here: `replace` already
     /// received the latest version this attempt knew about, so a conflict there reflects a
     /// genuinely concurrent edit and is left to the outer `APIError` handling (queued/failed like
-    /// any other `409`).
+    /// any other error).
+    ///
+    /// `submit`'s own `Idempotency-Key` is **version-suffixed** (`<storedKey>:v<version>`), never
+    /// the bare stored key: the backend scopes an idempotency key's request fingerprint to include
+    /// `expectedVersion` and rejects a key reused with a different one (`IDEMPOTENCY_CONFLICT`), so
+    /// a legitimate retry against a newly-resolved version needs its own key (ADR-0028 addendum).
     private func submitWithConflictRetry(
         localID: UUID,
         serverID: String,
         version: Int,
-        idempotencyKey: String?,
+        idempotencyKey: String,
         allowConflictRetry: Bool
     ) async throws -> CatchRecordSubmissionOutcome {
+        let submitKey = Self.submitIdempotencyKey(storedKey: idempotencyKey, version: version)
         do {
-            let submission = try await service.submit(catchRecordId: serverID, expectedVersion: version, idempotencyKey: idempotencyKey)
+            let submission = try await service.submit(catchRecordId: serverID, expectedVersion: version, idempotencyKey: submitKey)
             try? await draftStore.markSubmissionSucceeded(localID: localID, submittedVersion: submission.standard.version)
             let locator = Self.makeReceiptLocator(
                 catchRecordId: serverID,
@@ -314,7 +418,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
                 numberOfSubmissions: submission.standard.progress.numberOfSubmissions
             )
             return .submitted(locator)
-        } catch let apiError as APIError where apiError.isConflict && allowConflictRetry {
+        } catch let apiError as APIError where apiError.isConflict && allowConflictRetry && !Self.isIdempotencyRequestInProgress(apiError) {
             switch try await resolveConflict(localID: localID, serverID: serverID) {
             case .alreadySubmitted(let locator):
                 // The backend already shows this record as submitted — a previous attempt's
@@ -334,16 +438,20 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 
     /// The two ways a `409`-triggered re-fetch of the record's current state can resolve (ADR-0028
     /// "Conflict handling", extended by ADR-0029 to also carry the receipt locator through the
-    /// already-submitted path).
+    /// already-submitted path). Used both pre-emptively, before replacing an already-known server
+    /// record on a retry of an earlier attempt cycle, and reactively, after a `409` conflict on
+    /// submit (ADR-0028 addendum "Safe retries against a real backend").
     private enum ConflictResolution {
         case retry(version: Int)
         case alreadySubmitted(SubmissionReceiptLocator?)
     }
 
-    /// Fetches the record's current state after a `409` conflict. Returns `.retry` with its live
-    /// version, or `.alreadySubmitted` (carrying a best-effort receipt locator) when the backend
-    /// already shows it as `submitted` — in which case the record is marked submitted locally
-    /// (matching the backend) and the caller sends nothing further.
+    /// Fetches the record's current state from the backend — used both pre-emptively and
+    /// reactively (see `ConflictResolution`'s doc comment). Returns `.retry` with its live version,
+    /// or `.alreadySubmitted` (carrying a best-effort receipt locator) when the backend already
+    /// shows it as `submitted` — in which case the record is marked submitted locally (matching the
+    /// backend) and the caller sends nothing further (and, for the pre-emptive case, there is
+    /// nothing left on the server to reconcile).
     private func resolveConflict(localID: UUID, serverID: String) async throws -> ConflictResolution {
         let current = try await service.retrieveCatchRecord(catchRecordId: serverID)
         if current.record.status == .submitted {
@@ -376,6 +484,37 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         return SubmissionReceiptLocator(catchRecordId: catchRecordId, submissionNumber: submissionNumber)
     }
 
+    /// Reverts a submission attempt to **Draft** after a permanent failure (ADR-0028 "Error
+    /// handling"), and — since drafts are local-only by design — best-effort abandons any
+    /// server-side DRAFT this attempt cycle created, so a drafts-are-local-only record never keeps
+    /// pointing at a server record that should no longer exist (ADR-0028 addendum "Safe retries").
+    /// The abandon call is genuinely best-effort: its own failure (e.g. the record was already
+    /// abandoned, or the version has since moved) is ignored here — it never changes the outcome
+    /// the user sees, and the attempt is already logged by `CatchRecordTransport`'s own request
+    /// logging.
+    private func revertToDraftAfterPermanentFailure(localID: UUID, errorCode: String) async {
+        if let progress = try? await draftStore.submissionProgress(localID: localID),
+           let serverID = progress.serverID, let version = progress.serverVersion {
+            try? await service.abandonDraft(catchRecordId: serverID, expectedVersion: version)
+            try? await draftStore.clearServerProgress(localID: localID)
+        }
+        try? await draftStore.markSubmissionFailed(localID: localID, permanent: true, errorCode: errorCode)
+    }
+
+    /// Whether `apiError` is the backend's "an identical request is already being processed"
+    /// response (`409` + `IDEMPOTENCY_REQUEST_IN_PROGRESS`) — retryable, never a genuine conflict or
+    /// a permanent failure (ADR-0028 addendum "Safe retries").
+    private static func isIdempotencyRequestInProgress(_ apiError: APIError) -> Bool {
+        apiError.isConflict && apiError.errorCode == "IDEMPOTENCY_REQUEST_IN_PROGRESS"
+    }
+
+    /// Derives `submit`'s own `Idempotency-Key` from the stored per-cycle key — see
+    /// `submitWithConflictRetry`'s doc comment for why this must differ from `createDraft`'s key
+    /// whenever the version being submitted against changes.
+    private static func submitIdempotencyKey(storedKey: String, version: Int) -> String {
+        "\(storedKey):v\(version)"
+    }
+
     /// A non-sensitive, machine-readable fallback code for `markSubmissionFailed(errorCode:)` when
     /// the API response carried no decodable error envelope of its own.
     private static func fallbackErrorCode(for apiError: APIError) -> String {
@@ -384,25 +523,28 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         if apiError.isUnauthorized { return "submission_unauthorized" }
         return "unknown_api_error"
     }
+}
 
-    /// Ensures a server-side record exists for `localID`, creating one (and recording its id/
-    /// version) if this is the first attempt for this submission cycle.
-    private func ensureServerRecord(
-        localID: UUID,
-        progress: CatchRecordSubmissionProgress,
-        payload: CatchRecordDraftPayload,
-        replacement: CompleteReplacementPayload
-    ) async throws -> (serverID: String, version: Int) {
-        if let serverID = progress.serverID, let version = progress.serverVersion {
-            return (serverID, version)
-        }
-        let created = try await service.createDraft(
-            vesselId: replacement.vessel.id,
-            catchRecordReference: payload.catchRecordReference,
-            idempotencyKey: progress.idempotencyKey
-        )
-        try? await draftStore.recordServerProgress(localID: localID, serverID: created.id, version: created.version)
-        return (created.id, created.version)
+/// Resumes a `CheckedContinuation` at most once — guards `raceAgainstTimeout(sendTask:timeout:)`
+/// against both racing `Task`s (the send finishing, and the timeout firing) trying to resume it.
+/// `@unchecked Sendable`, backed by a plain lock rather than actor isolation, so it can be safely
+/// shared between two independent, unstructured `Task`s without needing either of them to hop onto
+/// `CatchRecordSubmissionCoordinator`'s own `@MainActor` isolation just to settle the race.
+private final class SingleResumeBox<Outcome: Sendable>: @unchecked Sendable {
+    private let continuation: CheckedContinuation<Outcome, Never>
+    private let lock = NSLock()
+    private var hasResumed = false
+
+    init(_ continuation: CheckedContinuation<Outcome, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(with outcome: Outcome) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !hasResumed else { return }
+        hasResumed = true
+        continuation.resume(returning: outcome)
     }
 }
 

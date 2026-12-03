@@ -2,8 +2,8 @@
 //  OfflineAccessPolicy.swift
 //  record-catch
 //
-//  Pure, stateless decision logic for the 7-day offline sign-in grace period (ADR-0022 §5). No
-//  I/O — trivially unit-testable, per ADR-0001's "pure helper" pattern.
+//  Pure, stateless decision logic for the 14-day offline sign-in grace period (ADR-0022 §5,
+//  amended 2026-12). No I/O — trivially unit-testable, per ADR-0001's "pure helper" pattern.
 //
 
 import Foundation
@@ -18,9 +18,9 @@ nonisolated enum OfflineAccessPolicy: Sendable, Equatable {
     /// Allow offline access indefinitely after one successful sign-in (until sign-out).
     case indefinite
 
-    /// The policy currently in force for this app (ADR-0022 §5: "offline should work for 7
-    /// days").
-    static let current: OfflineAccessPolicy = .gracePeriod(days: 7)
+    /// The policy currently in force for this app (ADR-0022 §5, amended 2026-12: offline should
+    /// work for 14 days — approved by Daniele).
+    static let current: OfflineAccessPolicy = .gracePeriod(days: 14)
 
     /// Decides whether offline access is still allowed.
     ///

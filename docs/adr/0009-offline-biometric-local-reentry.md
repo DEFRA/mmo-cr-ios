@@ -130,7 +130,8 @@ toggle as **not yet real** pending this ADR.
 ## Addendum (2026-11): §7's standing obligation is partially answered
 
 ADR-0022 (Entra External ID native authentication) replaces the unconditional sign-in stub with
-real authentication and adds a 7-day offline grace period evaluated against a genuine Entra
+real authentication and adds a 14-day (originally 7, briefly 10; see ADR-0022's 2026-12
+addenda) offline grace period evaluated against a genuine Entra
 session, not an unconditional local marker. The biometric re-entry gate described above is
 unchanged and still runs on top of that session. Wrapping the re-entry secret itself around the
 real refresh token (rather than today's opaque locally-generated value) remains outstanding and is

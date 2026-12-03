@@ -3,10 +3,22 @@ import XCTest
 
 /// Security-critical path — 100% coverage target (testing.instructions.md). Covers the
 /// composition-root logic that used to live, untested, directly inside `RecordCatchApp`, now also
-/// covering real-authentication session restoration and the 7-day offline grace period
-/// (ADR-0022).
+/// covering real-authentication session restoration and the 14-day offline grace period
+/// (ADR-0022, amended 2026-12).
 @MainActor
 final class RootSessionCoordinatorTests: XCTestCase {
+
+    /// Resolves the grace-period length from `OfflineAccessPolicy.current` itself, rather than a
+    /// second hard-coded literal in this file — the grace period has already changed twice in one
+    /// product cycle (7 → 10 → 14 days), and a test suite with its own copy of the number would
+    /// silently stop verifying the *actual* boundary every time product changes it again.
+    private var currentGraceDays: Int {
+        guard case .gracePeriod(let days) = OfflineAccessPolicy.current else {
+            XCTFail("Expected OfflineAccessPolicy.current to be a grace period for these tests")
+            return 0
+        }
+        return days
+    }
 
     private func makeSut(
         authenticator: (any Authenticating)? = nil,
@@ -17,7 +29,7 @@ final class RootSessionCoordinatorTests: XCTestCase {
         preferenceStore: BiometricPreferenceStoring = InMemoryBiometricPreferenceStore(initialValue: false),
         verificationStore: SessionVerificationStoring = InMemorySessionVerificationStore(),
         connectivityMonitor: (any record_catch.ConnectivityMonitoring)? = nil,
-        offlineAccessPolicy: OfflineAccessPolicy = .gracePeriod(days: 7),
+        offlineAccessPolicy: OfflineAccessPolicy = .current,
         skipsBackgroundVerification: Bool = true,
         isUITesting: Bool = false
     ) -> RootSessionCoordinator {
@@ -107,7 +119,29 @@ final class RootSessionCoordinatorTests: XCTestCase {
             sessionStore: InMemoryLocalSessionStore(hasSession: true),
             secretStore: InMemoryReentrySecretStore(exists: true),
             preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
-            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-6 * 86_400)),
+            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-Double(currentGraceDays - 1) * 86_400)),
+            connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
+        )
+        XCTAssertEqual(sut.phase, .appLock)
+    }
+
+    func test_initialPhase_isAppLock_whenOfflineAtExactGracePeriodBoundary() {
+        // Exercises the same "<=" boundary `OfflineAccessPolicyTests` covers in isolation, but
+        // here through the full coordinator wiring (store → policy → phase), not just the pure
+        // helper — so a regression in how the coordinator calls the policy (e.g. an off-by-one in
+        // how `now` or `lastVerified` is passed) would be caught even if the pure policy itself
+        // still passes its own tests. A small margin (seconds, not days) is used instead of the
+        // literal instant: unlike `OfflineAccessPolicyTests`, this coordinator always evaluates
+        // against the real `Date.now` internally (it has no injectable clock), so asserting the
+        // literal zero-margin instant would be flaky against real test-execution latency.
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
+            verificationStore: InMemorySessionVerificationStore(
+                storedDate: Date().addingTimeInterval(-(Double(currentGraceDays) * 86_400 - 5))
+            ),
             connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
         )
         XCTAssertEqual(sut.phase, .appLock)
@@ -119,7 +153,19 @@ final class RootSessionCoordinatorTests: XCTestCase {
             sessionStore: InMemoryLocalSessionStore(hasSession: true),
             secretStore: InMemoryReentrySecretStore(exists: true),
             preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
-            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-8 * 86_400)),
+            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-Double(currentGraceDays + 1) * 86_400)),
+            connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
+        )
+        XCTAssertEqual(sut.phase, .signIn)
+    }
+
+    func test_initialPhase_isSignIn_whenOfflineJustPastGracePeriodBoundary() {
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
+            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-Double(currentGraceDays) * 86_400 - 1)),
             connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
         )
         XCTAssertEqual(sut.phase, .signIn)
@@ -135,6 +181,101 @@ final class RootSessionCoordinatorTests: XCTestCase {
             connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
         )
         XCTAssertEqual(sut.phase, .signIn)
+    }
+
+    /// Guards against the device clock being wound back: a verification timestamp *after* `now`
+    /// must never be treated as "still fresh" — wired through the full coordinator, not just the
+    /// pure `OfflineAccessPolicy` helper (`OfflineAccessPolicyTests` already covers the pure case).
+    func test_initialPhase_isSignIn_whenOfflineAndVerificationTimestampIsInTheFuture() {
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
+            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(86_400)),
+            connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false)
+        )
+        XCTAssertEqual(sut.phase, .signIn)
+    }
+
+    /// Proves the `offlineAccessPolicy` seam genuinely drives the decision, independent of
+    /// `.current` — an injected `.disallowed` must deny offline access even with a verification
+    /// timestamp from moments ago.
+    func test_initialPhase_isSignIn_whenOfflineAndPolicyIsDisallowed_evenWithRecentVerification() {
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
+            verificationStore: InMemorySessionVerificationStore(storedDate: .now),
+            connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false),
+            offlineAccessPolicy: .disallowed
+        )
+        XCTAssertEqual(sut.phase, .signIn)
+    }
+
+    /// The mirror image: an injected `.indefinite` policy must keep allowing offline access no
+    /// matter how long ago the device was last verified.
+    func test_initialPhase_isAppLock_whenOfflineAndPolicyIsIndefinite_evenLongAfterVerification() {
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true),
+            verificationStore: InMemorySessionVerificationStore(storedDate: Date().addingTimeInterval(-365 * 86_400)),
+            connectivityMonitor: record_catch.StubConnectivityMonitor(isOnline: false),
+            offlineAccessPolicy: .indefinite
+        )
+        XCTAssertEqual(sut.phase, .appLock)
+    }
+
+    /// End-to-end regression test for the behaviour promised to users and documented for Android
+    /// parity (`docs/development/offline-and-sign-in-overview.md`): a session that has fallen past
+    /// the grace period while offline is **not** permanently lost — reconnecting and a successful
+    /// background silent refresh must restore full access and reset the clock, without the user
+    /// ever having to re-enter credentials for an already-valid account.
+    func test_fullCycle_offlinePastGracePeriod_thenReconnectAndRestore_recoversWithoutSignIn() async throws {
+        let sessionStore = InMemoryLocalSessionStore(hasSession: true)
+        let secretStore = InMemoryReentrySecretStore(exists: true)
+        let preferenceStore = InMemoryBiometricPreferenceStore(initialValue: true)
+        let staleVerifiedDate = Date().addingTimeInterval(-Double(currentGraceDays + 5) * 86_400)
+        let verificationStore = InMemorySessionVerificationStore(storedDate: staleVerifiedDate)
+        let connectivityMonitor = record_catch.StubConnectivityMonitor(isOnline: false)
+        let account = AuthenticatedAccount(username: "a@b.com", identifier: "id-1")
+        let sut = makeSut(
+            authenticator: FakeAuthenticator(restoreSessionOutcome: .success(account)),
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: sessionStore,
+            secretStore: secretStore,
+            preferenceStore: preferenceStore,
+            verificationStore: verificationStore,
+            connectivityMonitor: connectivityMonitor,
+            skipsBackgroundVerification: false
+        )
+        // Starting point: genuinely past the grace period while offline. The stale timestamp is
+        // *not* cleared just because the window lapsed — only an explicit failed re-auth attempt
+        // clears it (see `verifySessionInBackground`'s `.reauthenticationRequired` branch) — so
+        // the local session marker and old timestamp are both still intact here.
+        XCTAssertEqual(sut.phase, .signIn)
+        XCTAssertTrue(sessionStore.hasLocalSession())
+        XCTAssertEqual(verificationStore.lastVerified(), staleVerifiedDate)
+
+        // Device reconnects; the background silent refresh succeeds.
+        connectivityMonitor.isOnline = true
+        await sut.verifySessionInBackground()
+
+        // The clock is reset to a fresh, recent timestamp — this is a *recovery*, not a fresh
+        // sign-in, and the local session was never cleared.
+        let refreshedVerifiedDate = try XCTUnwrap(verificationStore.lastVerified())
+        XCTAssertGreaterThan(refreshedVerifiedDate, staleVerifiedDate)
+        XCTAssertLessThan(Date().timeIntervalSince(refreshedVerifiedDate), 5)
+        XCTAssertTrue(sessionStore.hasLocalSession())
+
+        // A subsequent `refreshPhase()` (e.g. the app returning to the foreground) now resolves to
+        // the normal biometric re-entry decision, not sign-in — proving the reset actually took
+        // effect end-to-end, not just that the timestamp changed.
+        sut.refreshPhase()
+        XCTAssertEqual(sut.phase, .appLock)
     }
 
     // MARK: - refreshPhase()

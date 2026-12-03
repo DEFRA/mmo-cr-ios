@@ -93,45 +93,51 @@ final class GearOptionTests: XCTestCase {
 
     // MARK: - GearMeasurement.checklistSubtitleKey
 
-    func test_checklistSubtitleKey_forMeshSize_usesItsOwnDedicatedKey_notShortDescriptionKey() {
+    /// Covers the Select-gear/Remove-gear checkbox-subtitle line (e.g. "100mm mesh") added
+    /// alongside `RemoveGearView`/`SelectGearView`'s checklist rendering (see
+    /// `docs/design-specs/create-catch-record.md`).
+    private func identityLocalize(_ key: String) -> String { key }
+
+    func test_checklistSubtitleKey_meshSize_usesMeasurementSubtitleKey() {
         XCTAssertEqual(GearMeasurement.meshSize.checklistSubtitleKey, "catchRecord.gear.measurementSubtitle.meshSize")
-        XCTAssertNotEqual(GearMeasurement.meshSize.checklistSubtitleKey, GearMeasurement.meshSize.shortDescriptionKey)
     }
 
-    func test_checklistSubtitleKey_forOtherMeasurements_fallsBackToShortDescriptionKey() {
-        XCTAssertEqual(GearMeasurement.numberOfDredges.checklistSubtitleKey, GearMeasurement.numberOfDredges.shortDescriptionKey)
+    func test_checklistSubtitleKey_otherKnownMeasurement_fallsBackToShortDescriptionKey() {
+        XCTAssertEqual(
+            GearMeasurement.numberOfTrawlNets.checklistSubtitleKey,
+            GearMeasurement.numberOfTrawlNets.shortDescriptionKey
+        )
     }
 
-    func test_checklistSubtitleKey_withNoShortForm_isNil() {
-        XCTAssertNil(GearMeasurement.timesShot.checklistSubtitleKey)
+    func test_checklistSubtitleKey_unknownMeasurement_isNil() {
+        let measurement = GearMeasurement(id: "timesShot", labelKey: "catchRecord.gear.variableMeasurement.timesShot")
+        XCTAssertNil(measurement.checklistSubtitleKey)
     }
 
     // MARK: - GearOption.checklistSubtitle(localize:)
 
-    func test_checklistSubtitle_withNoCapturedRequiredMeasurements_isNil() {
-        let gear = GearOption.seineNets // mesh size defined, but not yet captured
-        XCTAssertNil(gear.checklistSubtitle(localize: { $0 }))
-    }
-
-    func test_checklistSubtitle_withNoRequiredMeasurementsDefined_isNil() {
+    func test_checklistSubtitle_withNoRequiredMeasurements_isNil() {
         let gear = GearOption(id: "HMD", name: "Mechanised dredges")
-        XCTAssertNil(gear.checklistSubtitle(localize: { $0 }))
+        XCTAssertNil(gear.checklistSubtitle(localize: identityLocalize))
     }
 
-    func test_checklistSubtitle_withOneCapturedRequiredMeasurement_formatsItUsingTheChecklistSubtitleKey() {
+    func test_checklistSubtitle_withUncapturedRequiredMeasurement_isNil() {
+        let gear = GearOption(id: "OTB", name: "Bottom otter trawl", requiredMeasurements: [.meshSize])
+        XCTAssertNil(gear.checklistSubtitle(localize: identityLocalize))
+    }
+
+    func test_checklistSubtitle_withSingleCapturedMeasurement_formatsIt() {
         let gear = GearOption.seineNets.withRequiredMeasurements([
             GearMeasurement(id: "meshSize", labelKey: "catchRecord.gear.measurement.meshSize", value: 100)
         ])
 
-        let subtitle = gear.checklistSubtitle { key in
-            XCTAssertEqual(key, "catchRecord.gear.measurementSubtitle.meshSize")
-            return "%dmm mesh"
-        }
-
-        XCTAssertEqual(subtitle, "100mm mesh")
+        XCTAssertEqual(
+            gear.checklistSubtitle(localize: identityLocalize),
+            String(format: "catchRecord.gear.measurementSubtitle.meshSize", 100)
+        )
     }
 
-    func test_checklistSubtitle_withSeveralCapturedRequiredMeasurements_joinsThemWithCommas() {
+    func test_checklistSubtitle_withSeveralCapturedMeasurements_joinsWithComma() {
         let gear = GearOption(
             id: "OTB",
             name: "Bottom otter trawl",
@@ -141,14 +147,10 @@ final class GearOptionTests: XCTestCase {
             GearMeasurement(id: "numberOfTrawlNets", labelKey: "catchRecord.gear.measurement.numberOfTrawlNets", value: 2)
         ])
 
-        let subtitle = gear.checklistSubtitle { key in
-            switch key {
-            case "catchRecord.gear.measurementSubtitle.meshSize": return "%dmm mesh"
-            case "catchRecord.gear.measurementShort.numberOfTrawlNets": return "%d trawl nets"
-            default: return key
-            }
-        }
-
-        XCTAssertEqual(subtitle, "80mm mesh, 2 trawl nets")
+        XCTAssertEqual(
+            gear.checklistSubtitle(localize: identityLocalize),
+            "\(String(format: "catchRecord.gear.measurementSubtitle.meshSize", 80)), "
+                + "\(String(format: "catchRecord.gear.measurementShort.numberOfTrawlNets", 2))"
+        )
     }
 }

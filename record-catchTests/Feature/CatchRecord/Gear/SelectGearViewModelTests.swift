@@ -176,6 +176,15 @@ final class SelectGearViewModelTests: XCTestCase {
         XCTAssertEqual(router.path, [.addGear(vessel: vessel, referenceNumber: referenceNumber)])
     }
 
+    func test_removeGear_pushesRemoveGear() {
+        let router = CatchRecordRouter()
+        let sut = makeSUT(router: router)
+
+        sut.removeGear()
+
+        XCTAssertEqual(router.path, [.removeGear(vessel: vessel, referenceNumber: referenceNumber)])
+    }
+
     // MARK: - Preserving already-captured progress (see ADR-0013)
 
     func test_submit_withGearAlreadyInDraft_preservesItsStatisticalAreaAndSpeciesCaught() async {

@@ -90,4 +90,65 @@ final class GearOptionTests: XCTestCase {
         let cleared = withValue.withValue(nil)
         XCTAssertNil(cleared.value)
     }
+
+    // MARK: - GearMeasurement.checklistSubtitleKey
+
+    func test_checklistSubtitleKey_forMeshSize_usesItsOwnDedicatedKey_notShortDescriptionKey() {
+        XCTAssertEqual(GearMeasurement.meshSize.checklistSubtitleKey, "catchRecord.gear.measurementSubtitle.meshSize")
+        XCTAssertNotEqual(GearMeasurement.meshSize.checklistSubtitleKey, GearMeasurement.meshSize.shortDescriptionKey)
+    }
+
+    func test_checklistSubtitleKey_forOtherMeasurements_fallsBackToShortDescriptionKey() {
+        XCTAssertEqual(GearMeasurement.numberOfDredges.checklistSubtitleKey, GearMeasurement.numberOfDredges.shortDescriptionKey)
+    }
+
+    func test_checklistSubtitleKey_withNoShortForm_isNil() {
+        XCTAssertNil(GearMeasurement.timesShot.checklistSubtitleKey)
+    }
+
+    // MARK: - GearOption.checklistSubtitle(localize:)
+
+    func test_checklistSubtitle_withNoCapturedRequiredMeasurements_isNil() {
+        let gear = GearOption.seineNets // mesh size defined, but not yet captured
+        XCTAssertNil(gear.checklistSubtitle(localize: { $0 }))
+    }
+
+    func test_checklistSubtitle_withNoRequiredMeasurementsDefined_isNil() {
+        let gear = GearOption(id: "HMD", name: "Mechanised dredges")
+        XCTAssertNil(gear.checklistSubtitle(localize: { $0 }))
+    }
+
+    func test_checklistSubtitle_withOneCapturedRequiredMeasurement_formatsItUsingTheChecklistSubtitleKey() {
+        let gear = GearOption.seineNets.withRequiredMeasurements([
+            GearMeasurement(id: "meshSize", labelKey: "catchRecord.gear.measurement.meshSize", value: 100)
+        ])
+
+        let subtitle = gear.checklistSubtitle { key in
+            XCTAssertEqual(key, "catchRecord.gear.measurementSubtitle.meshSize")
+            return "%dmm mesh"
+        }
+
+        XCTAssertEqual(subtitle, "100mm mesh")
+    }
+
+    func test_checklistSubtitle_withSeveralCapturedRequiredMeasurements_joinsThemWithCommas() {
+        let gear = GearOption(
+            id: "OTB",
+            name: "Bottom otter trawl",
+            requiredMeasurements: [.meshSize, .numberOfTrawlNets]
+        ).withRequiredMeasurements([
+            GearMeasurement(id: "meshSize", labelKey: "catchRecord.gear.measurement.meshSize", value: 80),
+            GearMeasurement(id: "numberOfTrawlNets", labelKey: "catchRecord.gear.measurement.numberOfTrawlNets", value: 2)
+        ])
+
+        let subtitle = gear.checklistSubtitle { key in
+            switch key {
+            case "catchRecord.gear.measurementSubtitle.meshSize": return "%dmm mesh"
+            case "catchRecord.gear.measurementShort.numberOfTrawlNets": return "%d trawl nets"
+            default: return key
+            }
+        }
+
+        XCTAssertEqual(subtitle, "80mm mesh, 2 trawl nets")
+    }
 }

@@ -2,9 +2,10 @@
 //  CatchRecordEndpoint.swift
 //  record-catch
 //
-//  Pure URLRequest construction for the Catch Recording Service's 18 in-scope endpoints (ADR-0025)
-//  — mirrors `ReferenceDataEndpoint.swift`'s conventions (ADR-0018): no I/O, fully testable without
-//  a real network, and the only place headers/paths/query items are assembled.
+//  Pure URLRequest construction for the Catch Recording Service's 19 in-scope endpoints (ADR-0025,
+//  amended by ADR-0029) — mirrors `ReferenceDataEndpoint.swift`'s conventions (ADR-0018): no I/O,
+//  fully testable without a real network, and the only place headers/paths/query items are
+//  assembled.
 //
 //  ⚠️ `If-Match` is sent as the service's documented pattern requires — plain digits (e.g. `"3"`),
 //  not a quoted HTTP entity tag as RFC 9110 §13.1.1 would normally expect. Isolated to this one
@@ -15,8 +16,8 @@
 import Foundation
 
 /// Every operation this connector performs, one case per `(method, path)` pair in the service's
-/// OpenAPI spec (18 in-scope routes — see ADR-0025 for the 5 explicitly excluded ones: the
-/// single-example-document route, the submission-artifact download, `/completion`, and skippers).
+/// OpenAPI spec (19 in-scope routes — see ADR-0025 for the 4 remaining explicitly excluded ones:
+/// the single-example-document route, `/completion`, and the skippers routes).
 nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
     case health
     case listExampleData
@@ -29,6 +30,10 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
     case history(catchRecordId: String, limit: Int?)
     case submit(catchRecordId: String)
     case listSubmissions(catchRecordId: String)
+    /// `GET /v1/catch-records/{catchRecordId}/submissions/{submissionNumber}/{artifactType}` — the
+    /// one immutable submission artifact's binary body (ADR-0029). No `/artifacts/` path segment —
+    /// confirmed from the service's own source, see ADR-0025's "Update (2026-12)" section.
+    case downloadSubmissionArtifact(catchRecordId: String, submissionNumber: Int, type: CatchRecordArtifactType)
     case startEdit(catchRecordId: String)
     case listFavouriteGears(vesselId: String)
     case addFavouriteGear(vesselId: String)
@@ -43,7 +48,8 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
     var httpMethod: String {
         switch self {
         case .health, .listExampleData, .listCatchRecords, .retrieveCatchRecord, .history,
-             .listSubmissions, .listFavouriteGears, .listFavouriteSpecies, .listFavouritePorts:
+             .listSubmissions, .downloadSubmissionArtifact, .listFavouriteGears, .listFavouriteSpecies,
+             .listFavouritePorts:
             return "GET"
         case .createDraft, .submit, .startEdit, .addFavouriteGear, .addFavouriteSpecies, .addFavouritePort:
             return "POST"
@@ -72,6 +78,8 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
             return ["v1", "catch-records", id, "submission"]
         case .listSubmissions(let id):
             return ["v1", "catch-records", id, "submissions"]
+        case .downloadSubmissionArtifact(let id, let submissionNumber, let type):
+            return ["v1", "catch-records", id, "submissions", String(submissionNumber), type.rawValue]
         case .startEdit(let id):
             return ["v1", "catch-records", id, "edit-start"]
         case .listFavouriteGears(let vesselId), .addFavouriteGear(let vesselId):
@@ -113,6 +121,31 @@ nonisolated enum CatchRecordAPIRoute: Equatable, Sendable {
         default: return false
         }
     }
+
+    /// The `Accept` header value to send. Every route wants JSON except the binary artifact
+    /// download, which asks for `application/pdf` first but still accepts a JSON error body (the
+    /// service's error responses are always JSON — see `CatchRecordErrorEnvelope`) — ADR-0029 §3.
+    var acceptHeader: String {
+        switch self {
+        case .downloadSubmissionArtifact:
+            return "application/pdf, application/json;q=0.5"
+        default:
+            return "application/json"
+        }
+    }
+
+    /// A per-route request timeout override, or `nil` to use the `HTTPPerforming` client's own
+    /// default. The artifact download sets an explicit 30s bound (ADR-0029 §5 — every download path
+    /// must resolve to a definite state, never an indefinite wait) rather than relying on whatever
+    /// the shared `URLSession` configuration happens to default to for every other route.
+    var timeoutInterval: TimeInterval? {
+        switch self {
+        case .downloadSubmissionArtifact:
+            return 30
+        default:
+            return nil
+        }
+    }
 }
 
 /// Sentinel "no request body" type for routes that never send one (every `GET`/`DELETE` route).
@@ -136,6 +169,9 @@ nonisolated func makeCatchRecordRequest(
 ) -> URLRequest {
     var request = URLRequest(url: makeCatchRecordURL(baseURL: baseURL, route: route))
     request.httpMethod = route.httpMethod
+    if let timeoutInterval = route.timeoutInterval {
+        request.timeoutInterval = timeoutInterval
+    }
     applyCommonHeaders(to: &request, route: route, bearerToken: bearerToken, ifMatch: ifMatch, idempotencyKey: idempotencyKey, requestId: requestId)
     return request
 }
@@ -199,7 +235,7 @@ private func applyCommonHeaders(
     idempotencyKey: String?,
     requestId: String
 ) {
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue(route.acceptHeader, forHTTPHeaderField: "Accept")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.setValue(requestId, forHTTPHeaderField: "x-cdp-request-id")
     if let ifMatch { request.setValue(ifMatch, forHTTPHeaderField: "If-Match") }

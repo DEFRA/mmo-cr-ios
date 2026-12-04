@@ -422,7 +422,8 @@ nonisolated struct CatchRecordHistoryResponseDTO: Codable, Equatable, Sendable {
     let events: [CatchRecordHistoryEventDTO]
 }
 
-// MARK: - Submissions list (metadata only — no artifact download, see ADR-0025 scope)
+// MARK: - Submissions list (metadata only — the binary artifact body is fetched separately via
+// `CatchRecordServicing.downloadSubmissionArtifact(catchRecordId:submissionNumber:type:)`, ADR-0029)
 
 nonisolated struct SubmissionArtifactSummaryDTO: Codable, Equatable, Sendable {
     let type: CatchRecordArtifactType
@@ -440,6 +441,39 @@ nonisolated struct SubmissionsListResponseDTO: Codable, Equatable, Sendable {
     let catchRecordId: String
     let count: Int
     let submissions: [SubmissionGroupDTO]
+}
+
+/// The result of `CatchRecordServicing.downloadSubmissionArtifact(catchRecordId:submissionNumber:type:)`
+/// (ADR-0029) — the artifact's raw bytes plus its validated `Content-Type`. Not `Codable` — this is
+/// never itself JSON-encoded/decoded, only built from a `CatchRecordBinaryResponse`.
+nonisolated struct SubmissionArtifactDownload: Equatable, Sendable {
+    let data: Data
+    let contentType: String
+
+    init(data: Data, contentType: String) {
+        self.data = data
+        self.contentType = contentType
+    }
+
+    init(_ binaryResponse: CatchRecordBinaryResponse) {
+        self.data = binaryResponse.data
+        self.contentType = binaryResponse.contentType
+    }
+
+    /// A minimal, syntactically-valid one-page PDF, built from a short literal rather than bundled
+    /// as a binary asset — so `StubCatchRecordService`/previews/UI tests never depend on a real
+    /// downloaded file (mirrors how other `Stub*` fixtures in this connector are plain literals).
+    static let samplePDF: SubmissionArtifactDownload = {
+        let contents = """
+        %PDF-1.4
+        1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+        2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+        3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj
+        trailer << /Root 1 0 R >>
+        %%EOF
+        """
+        return SubmissionArtifactDownload(data: Data(contents.utf8), contentType: "application/pdf")
+    }()
 }
 
 // MARK: - Request payloads

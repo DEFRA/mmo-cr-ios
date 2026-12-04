@@ -24,8 +24,8 @@ a ready construction path; see §7.
 Explicitly out of scope for this change (see the spec's own exclusions and the agreed scope):
 
 - The single hard-coded example-record route under `/example-data/{id}`.
-- Downloading a submission artifact's binary content (`GET .../submissions/{n}/artifacts/{type}`) —
-  only the metadata-only listing route is connected.
+- ~~Downloading a submission artifact's binary content~~ — now in scope, see the "Update (2026-12)"
+  section below. Only the metadata-only listing route was connected by this change.
 - `GET /v1/catch-records/{id}/completion` (a derived read-model not required yet).
 - The skippers routes (no screen exists that needs them yet).
 - Moving the existing on-device favourites providers (`FavouriteGearProviding`/
@@ -43,8 +43,9 @@ Explicitly out of scope for this change (see the spec's own exclusions and the a
 - `CatchRecordDTOs.swift` / `VesselFavouritesDTOs.swift` — wire-shaped `Codable` request/response
   types, mirrored 1:1 from the OpenAPI spec's component schemas. Kept as this connector's **own**
   types (never reusing `CatchRecordDraft`/`VesselOption`/etc.), per ADR-0018's precedent.
-- `CatchRecordAPIRoute` (`CatchRecordEndpoint.swift`) — a pure enum of the 18 in-scope
-  `(method, path)` pairs plus header/query assembly, with no I/O — fully unit-testable.
+- `CatchRecordAPIRoute` (`CatchRecordEndpoint.swift`) — a pure enum of the (originally 18, now 19 —
+  see the "Update (2026-12)" section) in-scope `(method, path)` pairs plus header/query assembly,
+  with no I/O — fully unit-testable.
 - `CatchRecordTransport.swift` — the shared send/decode/error-mapping logic (and the client-side
   precondition validators, see §4), composed into each service rather than duplicated three times.
 - `CatchRecordErrorEnvelope.swift` — maps the service's own **flat** error body
@@ -129,8 +130,9 @@ journey, or showing submission history) is a separate, future change.
 ## Consequences
 
 - A real, typed, tested connector exists for all 10 catch-record-lifecycle + 6 favourites + 2
-  platform routes, ready for a future feature to call — without that feature needing to design its
-  own networking layer from scratch.
+  platform routes (plus the submission-artifact download added by the "Update (2026-12)" section
+  below), ready for a future feature to call — without that feature needing to design its own
+  networking layer from scratch.
 - Two configuration keys the backend team has not yet supplied real values for
   (`CATCH_RECORD_API_BASE_URL`, `ENTRA_API_SCOPE`) are tracked in `Config/app-config.schema.json` as
   `required: false`, with the same "revisit once real values exist" convention ADR-0022 established
@@ -160,4 +162,40 @@ noted in the open questions below.
 - Confirm `Trip.dateStarted`/`dateEnded`'s real wire shape (date-only vs date-time) — currently
   carried as opaque `String`, matching the spec's own untyped `{ type: string }` declaration.
 - Decide which screen/view model becomes this connector's first real consumer, and design the
-  offline queue/retry strategy for it at that point.
+  offline queue/retry strategy for it at that point. — **Resolved** by ADR-0028 (the submission
+  queue) and the "Update (2026-12)" section below (the submission-success screen's PDF download).
+
+## Update (2026-12) — Submission artifact (PDF) download now in scope
+
+The first real screen-level consumer of this connector is the "Download PDF" button on
+`SubmissionSuccessView` (see ADR-0029, which records the full design). That required moving the
+submission-artifact-download route back into scope:
+
+- **Corrected route path.** The route actually implemented by the service (confirmed by reading
+  `mmo-cr-catch-recording-service` directly — `src/openapi/openapi.yaml`, `src/routes/catch-records.js`
+  and `src/catch-recording/controller/retrieve-submission-artifact.js` at commit `5f4217b`) is:
+
+  ```
+  GET /v1/catch-records/{catchRecordId}/submissions/{submissionNumber}/{artifactType}
+  ```
+
+  **Not** the `/artifacts/{type}` shape this ADR originally assumed at §"Context" — there is no
+  `/artifacts/` path segment. `artifactType` is `json` or `pdf` (`PublicArtifactType` in the spec),
+  matching this connector's existing `CatchRecordArtifactType` raw values exactly.
+- A full, current copy of the service's OpenAPI contract is now committed at
+  `docs/api/catch-recording-service-openapi.yaml` (sourced from the service repo's
+  `src/openapi/openapi.yaml`, commit `5f4217b`, 12 Nov 2026) — the ADR-0025 "Context" reference to
+  that path is now backed by a real file rather than an aspirational one.
+- **The PDF is generated synchronously inside the submit call** (`POST .../submission` triggers
+  `generateSubmissionReceiptPdf` before the record is marked `SUBMITTED`), so a `404` on the download
+  route immediately after a successful submit is a genuine failure, never a "not ready yet" condition.
+- The download requires the same Entra bearer token as every other route, plus the `catch-record.read`
+  permission (the same one the listing route needs) — confirmed from
+  `docs/entra-authentication.md` in the service repo.
+- **No checksum verification is performed client-side.** The download response carries no checksum
+  header (the `SubmissionArtifactSummary.checksum` field only appears on the metadata-listing route);
+  the service itself already verifies the stored object's SHA-256 before serving it, and the
+  connection is TLS. The app instead checks the downloaded bytes start with the `%PDF-` magic number
+  and enforces a size cap — see ADR-0029.
+- The route is still read-only and additive: no other in-scope/out-of-scope boundary from this ADR
+  changes.

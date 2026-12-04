@@ -84,8 +84,15 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     }
 
     /// Polls until `predicate()` is true or `timeout` elapses — see file header for why this
-    /// (rather than a fixed `sleep`) is used to observe the fire-and-forget sync `Task`.
-    private func waitUntil(timeout: TimeInterval = 2, _ predicate: () -> Bool) async {
+    /// (rather than a fixed `sleep`) is used to observe the fire-and-forget sync `Task`. The
+    /// default is deliberately generous (rather than, say, 2s): a "resolves to `.failed`"
+    /// assertion hops through two `Task`s plus an in-memory SwiftData query after the fake
+    /// client's synchronous failure, and under contended CI runners (many simulator clones
+    /// running the full ~1800-test suite in parallel) that chain can take longer than a couple of
+    /// seconds to get main-actor scheduling time — causing an intermittent false failure, not a
+    /// real regression. Callers asserting an absence within a short window (e.g. the throttle
+    /// test) still pass an explicit short `timeout` override.
+    private func waitUntil(timeout: TimeInterval = 10, _ predicate: () -> Bool) async {
         let deadline = Date().addingTimeInterval(timeout)
         while !predicate(), Date() < deadline {
             try? await Task.sleep(nanoseconds: 10_000_000)

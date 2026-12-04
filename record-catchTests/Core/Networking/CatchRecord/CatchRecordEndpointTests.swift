@@ -135,6 +135,45 @@ final class CatchRecordEndpointTests: XCTestCase {
         XCTAssertEqual(request.httpMethod, "POST")
     }
 
+    // MARK: Submission artifact download (ADR-0029)
+
+    func test_downloadSubmissionArtifact_buildsPathWithNoArtifactsSegment() {
+        let request = makeCatchRecordRequest(
+            route: .downloadSubmissionArtifact(catchRecordId: "abc", submissionNumber: 2, type: .pdf),
+            baseURL: baseURL,
+            bearerToken: nil
+        )
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.absoluteString, "http://localhost:3002/v1/catch-records/abc/submissions/2/pdf")
+    }
+
+    func test_downloadSubmissionArtifact_requestsPDFFirst_butAcceptsJSONErrorBodyToo() {
+        let request = makeCatchRecordRequest(
+            route: .downloadSubmissionArtifact(catchRecordId: "abc", submissionNumber: 1, type: .pdf),
+            baseURL: baseURL,
+            bearerToken: nil
+        )
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/pdf, application/json;q=0.5")
+    }
+
+    func test_downloadSubmissionArtifact_setsA30SecondTimeout() {
+        let request = makeCatchRecordRequest(
+            route: .downloadSubmissionArtifact(catchRecordId: "abc", submissionNumber: 1, type: .pdf),
+            baseURL: baseURL,
+            bearerToken: nil
+        )
+        XCTAssertEqual(request.timeoutInterval, 30)
+    }
+
+    func test_downloadSubmissionArtifact_isAuthenticated() {
+        let request = makeCatchRecordRequest(
+            route: .downloadSubmissionArtifact(catchRecordId: "abc", submissionNumber: 1, type: .pdf),
+            baseURL: baseURL,
+            bearerToken: "secret"
+        )
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
+    }
+
     // MARK: Vessel favourites
 
     func test_listFavouriteGears_buildsVesselPath() {

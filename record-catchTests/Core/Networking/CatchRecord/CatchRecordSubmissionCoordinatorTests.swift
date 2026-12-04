@@ -172,6 +172,10 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         func startEdit(catchRecordId _: String, expectedVersion _: Int, idempotencyKey _: String?) async throws -> StandardSaveResponseDTO {
             try createDraftResult.get()
         }
+
+        func downloadSubmissionArtifact(catchRecordId _: String, submissionNumber _: Int, type _: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload {
+            .samplePDF
+        }
     }
 
     private func makeSUT(
@@ -196,7 +200,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
         XCTAssertEqual(service.createDraftCallCount, 1)
         XCTAssertEqual(service.replaceCallCount, 1)
         XCTAssertEqual(service.submitCallCount, 1)
@@ -219,7 +223,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
         XCTAssertEqual(service.replaceExpectedVersionsSeen, [1])
         XCTAssertEqual(service.submitExpectedVersionsSeen, [7], "submit must use replace's returned version, not createDraft's")
     }
@@ -280,7 +284,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
     }
 
     func test_submitNow_whenVesselCannotBeResolvedAtAll_failsPermanently() async throws {
@@ -388,7 +392,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
         XCTAssertEqual(service.retrieveCallCount, 1)
         XCTAssertEqual(service.submitExpectedVersionsSeen, [2, 3], "the retry must use the freshly-retrieved version")
     }
@@ -409,7 +413,11 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        // The retrieved record's `numberOfSubmissions` is 0 (the fixture's default) and carries no
+        // `PDF_RECEIPT` artifact entry either, so no reliable receipt locator can be derived here —
+        // the "Download PDF" button is correctly hidden for this edge case (see
+        // `CatchRecordSubmissionCoordinator.makeReceiptLocator`).
+        XCTAssertEqual(outcome, .submitted(nil))
         XCTAssertEqual(service.submitCallCount, 1, "no second submit once the backend already shows it as submitted")
         let summaries = try await draftStore.allRecords()
         XCTAssertEqual(summaries.first?.displayStatus, .submitted)
@@ -645,7 +653,7 @@ final class CatchRecordSubmissionQueueDoublesTests: XCTestCase {
 
         let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(outcome, .submitted)
+        XCTAssertEqual(outcome, .submitted(.uiTestFixture))
         let records = try await draftStore.allRecords()
         XCTAssertEqual(records.first?.displayStatus, .submitted)
     }

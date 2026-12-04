@@ -176,6 +176,113 @@ final class CatchRecordServiceTests: XCTestCase {
         XCTAssertEqual(response.status, .draft)
     }
 
+    // MARK: Submission artifact download (ADR-0029)
+
+    func test_downloadSubmissionArtifact_decodesAValidPDF() async throws {
+        let pdfData = Data("%PDF-1.4 fake receipt".utf8)
+        let httpClient = StubHTTPClient.success(
+            statusCode: 200,
+            jsonData: pdfData,
+            url: URL(string: "https://example.invalid")!
+        )
+        httpClient.result = .success((pdfData, HTTPURLResponse(
+            url: URL(string: "https://example.invalid")!,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: ["Content-Type": "application/pdf"]
+        )!))
+        let sut = try makeSUT(httpClient: httpClient)
+
+        let download = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+
+        XCTAssertEqual(download.data, pdfData)
+        XCTAssertEqual(download.contentType, "application/pdf")
+        XCTAssertEqual(httpClient.receivedRequests.first?.httpMethod, "GET")
+    }
+
+    func test_downloadSubmissionArtifact_throwsDecoding_whenContentTypeIsUnexpected() async throws {
+        let httpClient = StubHTTPClient(result: .success((
+            Data("<html>not a pdf</html>".utf8),
+            HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/html"])!
+        )))
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected .decoding")
+        } catch let error as APIError {
+            guard case .decoding = error else { return XCTFail("Expected .decoding, got \(error)") }
+        }
+    }
+
+    func test_downloadSubmissionArtifact_throwsDecoding_whenBodyIsEmpty() async throws {
+        let httpClient = StubHTTPClient(result: .success((
+            Data(),
+            HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/pdf"])!
+        )))
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected .decoding")
+        } catch let error as APIError {
+            guard case .decoding = error else { return XCTFail("Expected .decoding, got \(error)") }
+        }
+    }
+
+    func test_downloadSubmissionArtifact_throwsDecoding_whenBodyIsNotAValidPDF() async throws {
+        let httpClient = StubHTTPClient(result: .success((
+            Data("not actually a pdf".utf8),
+            HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/pdf"])!
+        )))
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected .decoding")
+        } catch let error as APIError {
+            guard case .decoding = error else { return XCTFail("Expected .decoding, got \(error)") }
+        }
+    }
+
+    func test_downloadSubmissionArtifact_mapsA404_toAPIError() async throws {
+        let httpClient = StubHTTPClient.statusOnly(404)
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected .response")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isNotFound)
+        }
+    }
+
+    func test_downloadSubmissionArtifact_throwsInvalidRequest_andSendsNothing_whenCatchRecordIdIsEmpty() async throws {
+        let httpClient = StubHTTPClient.success(statusCode: 200, jsonData: Data())
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "", submissionNumber: 1, type: .pdf)
+            XCTFail("Expected .invalidRequest")
+        } catch let error as APIError {
+            guard case .invalidRequest = error else { return XCTFail("Expected .invalidRequest, got \(error)") }
+        }
+        XCTAssertTrue(httpClient.receivedRequests.isEmpty)
+    }
+
+    func test_downloadSubmissionArtifact_throwsInvalidRequest_andSendsNothing_whenSubmissionNumberOutOfRange() async throws {
+        let httpClient = StubHTTPClient.success(statusCode: 200, jsonData: Data())
+        let sut = try makeSUT(httpClient: httpClient)
+
+        do {
+            _ = try await sut.downloadSubmissionArtifact(catchRecordId: "cr-1", submissionNumber: 0, type: .pdf)
+            XCTFail("Expected .invalidRequest")
+        } catch let error as APIError {
+            guard case .invalidRequest = error else { return XCTFail("Expected .invalidRequest, got \(error)") }
+        }
+        XCTAssertTrue(httpClient.receivedRequests.isEmpty)
+    }
+
     // MARK: Client-side precondition rejection — nothing is ever sent
 
     func test_replaceCatchRecord_throwsInvalidRequest_andSendsNothing_whenVersionIsZero() async throws {

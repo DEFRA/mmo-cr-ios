@@ -449,8 +449,8 @@ struct CatchRecordHostView: View {
             )
         case .checkYourAnswers(let referenceNumber):
             CheckYourAnswersView(referenceNumber: referenceNumber, router: router, draft: draft, submissionQueue: submissionQueue)
-        case .submissionSuccess(let referenceNumber):
-            SubmissionSuccessView(referenceNumber: referenceNumber, router: router)
+        case .submissionSuccess(let referenceNumber, let receipt):
+            SubmissionSuccessView(referenceNumber: referenceNumber, receipt: receipt, router: router)
         case .submissionSaved(let referenceNumber):
             SubmissionSavedView(referenceNumber: referenceNumber, router: router)
         default:

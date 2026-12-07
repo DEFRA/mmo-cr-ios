@@ -1,6 +1,6 @@
 # ADR 0021 — Compile once, configure at promotion
 
-- Status: Accepted (subject to spike S1 — see Validation); amended 2026-10 (see Amendments); renumbered from 0015
+- Status: Accepted (subject to spike S1 — see Validation); amended 2026-10, 2026-12 (see Amendments); renumbered from 0015
   in 2026-10 (that number belongs to the home merged records list)
 - Date: 2026-09
 - Deciders: iOS engineering / DevOps
@@ -49,9 +49,9 @@ a signing key to manage), and ships the Ext-Test URL inside the public App Store
    used — true build-once.
 
 Each GitHub Environment holds one configuration set (`CR_APP_CFG_*` variables), so the Environment a job runs in
-determines the backend:
-`dev` → Dev (internal and external groups) · `test` → Test · `test-external` → Perf-Test · `prod` → Ext-Test ·
-`prod-external` → Prod.
+determines the backend (environment names aligned to CDP/Android in 2026-12 — see Amendments):
+`dev` → Dev (internal and external groups) · `test` → Test · `perf-test` → Perf-Test · `ext-test` → Ext-Test ·
+`pre-prod` → Prod.
 
 ### Terminology (use consistently)
 
@@ -124,9 +124,9 @@ Prod TestFlight distribution as a GitHub Release, created as the job's last step
 
 | Stage | Build | Tag | Release | Marked as |
 |---|---|---|---|---|
-| Prod → internal TestFlight (UAT) | `N` | `v<marketing>-BUILD_<N>` (created by CI) | `v<marketing> (<N>) — UAT` | Pre-release |
-| Prod → external TestFlight (prod candidate) | `N.1` | `v<marketing>-BUILD_<N>.1` on the same commit (created by the release step) | `v<marketing> (<N>.1) — Prod candidate` | Pre-release |
-| App Store submission | same `N.1` | — | the `N.1` release | Full release, marked **Latest** |
+| `ext-test` (Prod → internal TestFlight) | `N` | `v<marketing>-BUILD_<N>` (created by CI) | `v<marketing> (<N>) — Ext-Test` | Pre-release |
+| `pre-prod` (Prod → external TestFlight) | `N.1` | `v<marketing>-BUILD_<N>.1` on the same commit (created by the release step) | `v<marketing> (<N>.1) — Pre-Prod` | Pre-release |
+| `production` (App Store submission) | same `N.1` | — | the `N.1` release | Full release, marked **Latest** |
 
 - Notes: changes since the previous release tag plus app, version, build, channel, commit and workflow-run link.
   No backend URLs and no IPA attached (public repository).
@@ -162,6 +162,23 @@ Prod TestFlight distribution as a GitHub Release, created as the job's last step
     exhaust them, reject the Prod approval and start a Prod-only run on the same tag later; provenance is
     unchanged because the Prod app is always its own compile. Concurrency stays per tag, so finish or cancel the
     earlier run first.
+- **2026-12 — align job IDs and GitHub Environment names with CDP and Android.** Job IDs and GitHub
+  Environments in `ios-release.yml` now match 1:1 with the CDP environment names and the Android release
+  pipeline (`dev`, `test`, `perf-test`, `ext-test`, `pre-prod`, `production`), while retaining `release-build`
+  for compile-time signing:
+
+  | Previous job ID | Previous Environment | Aligned job ID & Environment | Backend |
+  |---|---|---|---|
+  | `dev` | `dev` | `dev` | Dev |
+  | `test-internal` | `test` | `test` | Test |
+  | `test-external` | `test-external` | `perf-test` | Perf-Test |
+  | `prod-internal` | `prod` | `ext-test` | Ext-Test |
+  | `prod-external` | `prod-external` | `pre-prod` | Prod (sanity) |
+  | `prod-appstore` | `prod-appstore` | `production` | Prod (App Store) |
+
+  Packaged internal-archive handoff artifacts are renamed from `release-archive-test-internal` /
+  `release-archive-prod-internal` to `release-archive-packaged-test` / `release-archive-packaged-ext-test`.
+  Fastlane lanes still take the app identity (`dev` / `test` / `prod`) and are unchanged.
 
 ## Sources
 

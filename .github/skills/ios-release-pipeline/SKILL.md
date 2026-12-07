@@ -83,14 +83,14 @@ source of truth; wire it as a required check on `main`.
   - `validate` (ubuntu): tag check, list of apps to compile. `compile` (matrix, `release-build`, no gate): Fastlane
     `compile` per selected app — identity by build-setting overrides, signed, Mach-O UUID recorded, encrypted artifact.
   - `dev` (`dev`, no gate) uploads `N` and assigns it to Dev's internal and external groups (Dev backend).
-  - `test-internal` (`test`, A) → `test-external` (`test-external`, B).
-  - `prod-internal` (`prod`, C) → `prod-external` (`prod-external`, D) → `prod-appstore` (`prod-appstore`, E).
+  - `test` (`test`, A) → `perf-test` (`perf-test`, B).
+  - `ext-test` (`ext-test`, C) → `pre-prod` (`pre-prod`, D) → `production` (`production`, E).
   - An unticked app's jobs are skipped without blocking later stages; a failed or rejected stage stops the rest.
 - Internal jobs write their Environment's `CR_APP_CFG_*` config and build `N` into the compiled archive, upload to
   **internal** TestFlight and re-encrypt that archive for promotion.
 - Promotion jobs download that archive **from the same run**, replace `MMOCRAppConfig` with their Environment's
   config, set build `N.1`, re-sign, prove it (UUID match, `codesign` verify, internal host absent), upload and assign
-  to **external** groups. `prod-appstore` submits the **same `N.1` upload**.
+  to **external** groups. `production` submits the **same `N.1` upload**.
 - No separate promotion workflow: a run is cancelled after 35 days including approval waits (30 per approval), and
   these limits are accepted.
 - Never cancel an in-flight release (`concurrency` with `cancel-in-progress: false`).
@@ -117,14 +117,14 @@ source of truth; wire it as a required check on `main`.
   the **App Store Connect API key**, never Apple ID + password, and never commit signing assets.
 
 ### 6. GitHub Environments & secrets
-- Create **six** Environments — **`dev`** (ungated), **`test`** (A), **`test-external`** (B), **`prod`**
-  (C), **`prod-external`** (D) and **`prod-appstore`** (E) — each gated (except `dev`) by **required
+- Create **six** Environments — **`dev`** (ungated), **`test`** (A), **`perf-test`** (B), **`ext-test`**
+  (C), **`pre-prod`** (D) and **`production`** (E) — each gated (except `dev`) by **required
   reviewer(s)** (prevent self-approval where supported) and restrict deployments to `main` + `v*` tags.
 - Scope release secrets to each Environment (not the repo), exposing only what that stage needs:
   `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT`, `APPLE_TEAM_ID`, `MATCH_PASSWORD`, `MATCH_DEPLOY_KEY`,
   `ARCHIVE_ENCRYPTION_KEY`; plus `SONAR_TOKEN` (keep SonarCloud credentials separate from signing/release
   credentials).
-- Each Environment except `prod-appstore` holds its stage config as **variables** `CR_APP_CFG_<KEY>`
+- Each Environment except `production` holds its stage config as **variables** `CR_APP_CFG_<KEY>`
   (allow-listed in `Config/app-config.schema.json`; never secrets, never repo/org level).
   See `iOS/environments.md` in the `mmo-cr-devops` repository.
 - Never echo secrets; rely on masking; keep `set -x` away from secret-bearing steps.

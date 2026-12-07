@@ -101,9 +101,9 @@ lookup.
 
 | App | Internal TestFlight | External TestFlight | App Store |
 |---|---|---|---|
-| Dev (`mmo.catchrecordingdev.ios`) | Dev | — | — |
+| Dev (`mmo.catchrecordingdev.ios`) | Dev | Dev (same build) | — |
 | Test (`mmo.catchrecordingtest.ios`) | Test | Perf-Test | — |
-| Prod (`mmo.catchrecording.ios`) | Ext-Test (UAT) | Prod (sanity) | Prod |
+| Prod (`mmo.catchrecording.ios`) | Ext-Test | Prod (pre-prod sanity) | Prod |
 
 - **Identity at build time.** Bundle ID and display name come from `Config/<App>.xcconfig` via the app's
   scheme/configuration. **Stage values are never in git**: each is a **GitHub Environment variable**
@@ -125,9 +125,9 @@ lookup.
 **Three application identities** — three App Store Connect apps, three TestFlight surfaces:
 
 ```
-mmo.catchrecordingdev.ios     # Dev  — internal TestFlight
-mmo.catchrecordingtest.ios    # Test — internal + external TestFlight (release testing / perf)
-mmo.catchrecording.ios        # Prod — internal (UAT) + external (sanity) TestFlight + App Store
+mmo.catchrecordingdev.ios     # Dev  — internal + external TestFlight (dev)
+mmo.catchrecordingtest.ios    # Test — internal (test) + external (perf-test) TestFlight
+mmo.catchrecording.ios        # Prod — internal (ext-test) + external (pre-prod) TestFlight + App Store (production)
 ```
 
 - Each app installs **side by side** on one device (distinct bundle IDs). Within one app, a tester is in the
@@ -154,11 +154,11 @@ ios-release.yml (manual dispatch on a tag; inputs dev / test / prod, all ticked 
   ├─ validate                      [ubuntu]                             tag matches the code; list the selected apps
   ├─ compile (matrix per app)      [env: release-build — no gate]       each selected app compiled ONCE → encrypted archive
   ├─ dev                           [env: dev — no gate]                 Dev N → internal + external TestFlight (Dev)
-  ├─ test-internal                 [env: test — APPROVAL A]             Test N → internal TestFlight (Test)
-  │  test-external                 [env: test-external — APPROVAL B]    same archive → Perf-Test config, N.1 → external
-  └─ prod-internal                 [env: prod — APPROVAL C]             Prod N → internal TestFlight (Ext-Test / UAT)
-     prod-external                 [env: prod-external — APPROVAL D]    same archive → Prod config, N.1 → external (sanity)
-     prod-appstore                 [env: prod-appstore — APPROVAL E]    SAME N.1 upload → App Store (phased release)
+  ├─ test                          [env: test — APPROVAL A]             Test N → internal TestFlight (Test)
+  │  perf-test                     [env: perf-test — APPROVAL B]        same archive → Perf-Test config, N.1 → external
+  └─ ext-test                      [env: ext-test — APPROVAL C]         Prod N → internal TestFlight (Ext-Test)
+     pre-prod                      [env: pre-prod — APPROVAL D]         same archive → Prod config, N.1 → external (sanity)
+     production                    [env: production — APPROVAL E]       SAME N.1 upload → App Store (phased release)
   ▼
 monitor (App Store Connect metrics + crash reporting)  ──▶  hotfix = fix on main + higher patch tag
 ```
@@ -173,7 +173,7 @@ in either case).
 ### GitHub Environments & approval gates
 
 Define **six** governed GitHub Environments. A GitHub Environment approval gates the **start of a job**, so
-each distinct manual approval is its own job / environment. Each Environment (except `prod-appstore`) holds
+each distinct manual approval is its own job / environment. Each Environment (except `production`) holds
 its stage configuration as `CR_APP_CFG_*` variables (at least `CR_APP_CFG_API_BASE_URL`), so the Environment
 determines the backend.
 
@@ -181,11 +181,11 @@ determines the backend.
 |-------------|----------------|-------------|----------|
 | `release-build` | `ios-release` · `compile` | — (no stage config) | None; holds signing + archive key only |
 | `dev` | `ios-release` · `dev` | Dev (internal + external groups) | None (manual start on tag) |
-| `test` | `ios-release` · `test-internal` | Test | **Required reviewer** (A); prevent self-approval |
-| `test-external` | `ios-release` · `test-external` | Perf-Test | **Required reviewer** (B) |
-| `prod` | `ios-release` · `prod-internal` | Ext-Test | **Required reviewer** (C); prevent self-approval |
-| `prod-external` | `ios-release` · `prod-external` | Prod | **Required reviewer** (D) |
-| `prod-appstore` | `ios-release` · `prod-appstore` | — (submits `N.1` as-is) | **Required business/release reviewer** (E); prevent self-approval + admin bypass |
+| `test` | `ios-release` · `test` | Test | **Required reviewer** (A); prevent self-approval |
+| `perf-test` | `ios-release` · `perf-test` | Perf-Test | **Required reviewer** (B) |
+| `ext-test` | `ios-release` · `ext-test` | Ext-Test | **Required reviewer** (C); prevent self-approval |
+| `pre-prod` | `ios-release` · `pre-prod` | Prod | **Required reviewer** (D) |
+| `production` | `ios-release` · `production` | — (submits `N.1` as-is) | **Required business/release reviewer** (E); prevent self-approval + admin bypass |
 
 `release-build` is a seventh, ungated Environment for the compile job; every Environment that handles an archive
 holds the same `ARCHIVE_ENCRYPTION_KEY`.
@@ -282,7 +282,7 @@ step**; if adopted, run it against the signed IPA before the production gate.
 ## Secrets management
 
 - **Never commit secrets.** Store all release secrets as **GitHub Actions encrypted secrets scoped to the
-  gated Environments** (`dev` / `test` / `test-external` / `prod` / `prod-external` / `prod-appstore`) —
+  gated Environments** (`dev` / `test` / `perf-test` / `ext-test` / `pre-prod` / `production`) —
   each stage exposing only the credentials it needs (per-app signing/upload, and the external-distribution
   and App Store submission credentials, are kept separate).
 - Typical secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT` (App Store Connect API key),
@@ -343,7 +343,7 @@ Record at least these as ADRs under `docs/adr/`:
 - [ ] Secrets are Environment-scoped per stage, never committed, never logged
 - [ ] Trunk-based/tag-driven model preserved — no release branch introduced
 - [ ] Versions come from `Config/Base.xcconfig` and the tag; external promotions use `N.1` (no App Store Connect query); `GitCommitSHA` embedded as traceability metadata
-- [ ] The gated Environments (`test`, `test-external`, `prod`, `prod-external`, `prod-appstore`) remain gated by manual approval (`dev` is ungated), with self-approval prevented where supported
+- [ ] The gated Environments (`test`, `perf-test`, `ext-test`, `pre-prod`, `production`) remain gated by manual approval (`dev` is ungated), with self-approval prevented where supported
 - [ ] Each app compiled once per release; promotion re-uses the same archive and proves it (Mach-O UUID match, `codesign` verify, internal backend host absent); App Store submits the same `N.1` upload
 - [ ] Backend URLs come only from GitHub Environment variables — never committed
 - [ ] SonarCloud quality gate wired and passing; coverage reported

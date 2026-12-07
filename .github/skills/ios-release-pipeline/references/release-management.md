@@ -9,8 +9,8 @@ governing standards.
 - **Developer** — writes app code on short-lived feature branches, opens PRs into `main`.
 - **Project QA** — sprint testing on the **Test** app's internal group (Test backend); release testing and
   performance testing on its external group (Perf-Test backend).
-- **MMO QA** — UAT on the **Prod** app's internal group (Ext-Test backend).
-- **Sanity testers** — final check on the **Prod** app's external group (Prod backend).
+- **MMO QA** — external testing on the **Prod** app's internal group (Ext-Test backend).
+- **Sanity testers** — pre-prod sanity check on the **Prod** app's external group (Prod backend).
 - **DevOps** — owns the pipeline, approves the gated Environments, dispatches promotions, monitors production.
 
 ## The flow
@@ -33,17 +33,17 @@ governing standards.
 4. Build          ios-release.yml compile job [env: release-build — no gate] — each selected app COMPILED ONCE,
                   encrypted .xcarchive kept as an artifact of the run, Mach-O UUID recorded; then build N →
                   internal TestFlight, in order (an unticked app is skipped, a rejection stops the rest)
-                    [env: dev  — no gate]    Dev app  → Dev backend, internal + external groups
-                    [env: test — APPROVAL A] Test app → Test backend       (sprint testing)
-                    [env: prod — APPROVAL C] Prod app → Ext-Test backend   (UAT, after release-testing sign-off)
+                    [env: dev      — no gate]    Dev app  → Dev backend, internal + external groups
+                    [env: test     — APPROVAL A] Test app → Test backend       (sprint testing)
+                    [env: ext-test — APPROVAL C] Prod app → Ext-Test backend   (external testing, after release-testing sign-off)
 
 5. Promote        same ios-release.yml run — NO RECOMPILE: same archive, backend URL swapped,
                   build N.1, re-signed, proven (UUID match, codesign verify, internal host absent)
-                    [env: test-external — APPROVAL B] Test app N.1 → Perf-Test → external group
-                    [env: prod-external — APPROVAL D] Prod app N.1 → Prod      → external group (sanity)
+                    [env: perf-test — APPROVAL B] Test app N.1 → Perf-Test → external group
+                    [env: pre-prod  — APPROVAL D] Prod app N.1 → Prod      → external group (sanity)
                     (TestFlight Beta App Review applies to each N.1)
 
-6. Production     [env: prod-appstore — APPROVAL E]  last job of the run
+6. Production     [env: production — APPROVAL E]  last job of the run
                     submit the SAME Prod N.1 upload → review → PHASED RELEASE (build once)
 
 7. Monitor        App Store Connect metrics + crash reporting during the phased roll-out
@@ -75,8 +75,8 @@ future need is an ADR + governance discussion, not an ad hoc branch.
   — it is never the build number.
 
 ## Approval & environments
-**Six** Environments — **`dev`** (ungated), **`test`** (A), **`test-external`** (B), **`prod`** (C),
-**`prod-external`** (D) and **`prod-appstore`** (E) — each gated (except `dev`) by a **manual reviewer
+**Six** Environments — **`dev`** (ungated), **`test`** (A), **`perf-test`** (B), **`ext-test`** (C),
+**`pre-prod`** (D) and **`production`** (E) — each gated (except `dev`) by a **manual reviewer
 approval** before its job runs (prevent self-approval where supported). Each scopes its release secrets to
 the Environment and holds its stage config as `CR_APP_CFG_*` variables. Restrict deployments to
 `main` and `v*` tags.

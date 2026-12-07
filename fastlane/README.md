@@ -29,7 +29,7 @@ Compile the app and test bundle without running tests — the CI compile gate.
 [bundle exec] fastlane ios test
 ```
 
-Build and run the unit tests with code coverage (used by CI). UI tests are excluded for now.
+Run the unit tests with code coverage against the build produced by `build` (used by CI). UI tests are excluded for now.
 
 ### ios certificates
 

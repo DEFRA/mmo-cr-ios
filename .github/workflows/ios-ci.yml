@@ -27,7 +27,7 @@ jobs:
   build-test:
     name: Build, test & analyse
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v5.1.0
@@ -47,7 +47,7 @@ jobs:
         with:
           path: |
             .build
-            ~/Library/Developer/Xcode/DerivedData/**/SourcePackages
+            DerivedData/SourcePackages
           key: ${{ runner.os }}-spm-${{ hashFiles('**/Package.resolved') }}
           restore-keys: |
             ${{ runner.os }}-spm-

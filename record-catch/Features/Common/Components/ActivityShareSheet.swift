@@ -15,11 +15,11 @@ import SwiftUI
 struct ActivityShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
+    func makeUIViewController(context _: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {
+    func updateUIViewController(_: UIActivityViewController, context _: Context) {
         // Intentionally empty: `activityItems` never changes after the sheet is first presented —
         // each download/share cycle gets a fresh `ActivityShareSheet` instance (see
         // `SubmissionSuccessView`'s `.sheet` content closure).

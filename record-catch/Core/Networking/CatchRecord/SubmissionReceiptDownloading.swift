@@ -45,7 +45,7 @@ nonisolated struct StubSubmissionReceiptDownloading: SubmissionReceiptDownloadin
     var download: SubmissionArtifactDownload = .samplePDF
     var fileStore: ReceiptFileStore = ReceiptFileStore()
 
-    func downloadReceipt(locator: SubmissionReceiptLocator, referenceNumber: String) async throws -> URL {
+    func downloadReceipt(locator _: SubmissionReceiptLocator, referenceNumber: String) async throws -> URL {
         try fileStore.save(download, suggestedFileName: ReceiptFileStore.fileName(forReferenceNumber: referenceNumber))
     }
 }
@@ -54,7 +54,7 @@ nonisolated struct StubSubmissionReceiptDownloading: SubmissionReceiptDownloadin
 nonisolated struct FailingSubmissionReceiptDownloading: SubmissionReceiptDownloading {
     var error: APIError = .invalidConfiguration
 
-    func downloadReceipt(locator: SubmissionReceiptLocator, referenceNumber: String) async throws -> URL {
+    func downloadReceipt(locator _: SubmissionReceiptLocator, referenceNumber _: String) async throws -> URL {
         throw error
     }
 }

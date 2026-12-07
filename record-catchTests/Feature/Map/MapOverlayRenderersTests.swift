@@ -85,6 +85,21 @@ final class MapOverlayRenderersTests: XCTestCase {
         XCTAssertEqual(image.size.height, 1)
     }
 
+    /// Dedicated coverage for the error-handling path itself: `BlankOfflineTileOverlay`'s
+    /// hardcoded fallback PNG (used only if the dynamic render fails to encode) must independently
+    /// decode as a genuine, non-empty, 1×1 image — regardless of whether the dynamic render path
+    /// is ever actually exercised in a given test run/environment.
+    func test_blankOfflineTileOverlay_fallbackTileImageData_decodesAsAValidNonEmptyImage() {
+        let data = BlankOfflineTileOverlay.fallbackTileImageData
+
+        XCTAssertFalse(data.isEmpty)
+        guard let image = UIImage(data: data) else {
+            return XCTFail("The hardcoded fallback PNG must always decode as a valid image")
+        }
+        XCTAssertEqual(image.size.width, 1)
+        XCTAssertEqual(image.size.height, 1)
+    }
+
     // MARK: - MapLandOverlayRenderer / SubrectangleOverlayRenderer (shared ring-walking)
 
     func test_mapLandOverlayRenderer_draw_buildsPathAndDrawsWithoutCrashing() {

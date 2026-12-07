@@ -45,9 +45,37 @@ final class MapOverlayRenderersTests: XCTestCase {
             XCTAssertNil(error)
             XCTAssertNotNil(data)
             XCTAssertFalse(data?.isEmpty ?? true)
+
+            // The tile is produced by `UIGraphicsImageRenderer` at runtime, which — under the
+            // resource contention of a fully parallelised CI test run — can occasionally fail to
+            // encode; `BlankOfflineTileOverlay` falls back to a hand-crafted, guaranteed-valid PNG
+            // in that case (see its doc comment), so the returned data must always decode as a
+            // genuine, non-empty image regardless of which path produced it.
+            if let data, let image = UIImage(data: data) {
+                XCTAssertGreaterThan(image.size.width, 0)
+                XCTAssertGreaterThan(image.size.height, 0)
+            } else {
+                XCTFail("loadTile's data must always decode as a valid image")
+            }
+
             expectation.fulfill()
         }
         wait(for: [expectation], timeout: 1)
+    }
+
+    /// Dedicated coverage for the error-handling path itself: `BlankOfflineTileOverlay`'s
+    /// hardcoded fallback PNG (used only if the dynamic render fails to encode) must independently
+    /// decode as a genuine, non-empty, 1×1 image — regardless of whether the dynamic render path
+    /// is ever actually exercised in a given test run/environment.
+    func test_blankOfflineTileOverlay_fallbackTileImageData_decodesAsAValidNonEmptyImage() {
+        let data = BlankOfflineTileOverlay.fallbackTileImageData
+
+        XCTAssertFalse(data.isEmpty)
+        guard let image = UIImage(data: data) else {
+            return XCTFail("The hardcoded fallback PNG must always decode as a valid image")
+        }
+        XCTAssertEqual(image.size.width, 1)
+        XCTAssertEqual(image.size.height, 1)
     }
 
     // MARK: - MapLandOverlayRenderer / SubrectangleOverlayRenderer (shared ring-walking)
@@ -95,7 +123,12 @@ final class MapOverlayRenderersTests: XCTestCase {
         let visibleRect = MKMapRect(
             origin: MKMapPoint(CLLocationCoordinate2D(latitude: 55.0, longitude: -4.0)),
             size: MKMapSize(width: 1, height: 1)
-        ).union(MKMapRect(origin: MKMapPoint(CLLocationCoordinate2D(latitude: 54.0, longitude: -3.0)), size: MKMapSize(width: 1, height: 1)))
+        ).union(
+            MKMapRect(
+                origin: MKMapPoint(CLLocationCoordinate2D(latitude: 54.0, longitude: -3.0)),
+                size: MKMapSize(width: 1, height: 1)
+            )
+        )
 
         renderer.draw(visibleRect, zoomScale: 1.0, in: context)
     }

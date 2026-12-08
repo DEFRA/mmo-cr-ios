@@ -85,7 +85,7 @@ Do not run a second, separate validation round — the plan is checked against t
 - **Signing & secrets** — App Store Connect API key auth, temporary keychains, Match vs manual `.p12` vs
   Xcode Cloud managed signing (decided in your plan + an ADR), Environment-scoped encrypted secrets.
 - **GitHub Environments & approvals** — **six** stage Environments `dev` (ungated), `test`,
-  `test-external`, `prod`, `prod-external` and `prod-appstore`, each (except `dev`) gated by required
+  `perf-test`, `ext-test`, `pre-prod` and `production`, each (except `dev`) gated by required
   reviewers (self-approval prevented where supported), plus the ungated `release-build` Environment for the compile
   job; secrets scoped per stage; each stage Environment holds
   its stage config as `CR_APP_CFG_*` variables (allow-listed in `Config/app-config.schema.json`).
@@ -149,8 +149,8 @@ recorded as governed ADRs.
   Actions.
 - **DO NOT** commit certificates, provisioning profiles, `.p12`, private keys or any secret; store secrets
   as Environment-scoped encrypted GitHub secrets and never echo them to logs.
-- **DO NOT** remove or weaken the manual-approval gates on `test`, `test-external`, `prod`,
-  `prod-external` or `prod-appstore`.
+- **DO NOT** remove or weaken the manual-approval gates on `test`, `perf-test`, `ext-test`,
+  `pre-prod` or `production`.
 - **DO NOT** query App Store Connect for the build number. **DO NOT recompile** when promoting to external
   TestFlight — promotion re-packages the same archive (URL + `N.1`) and must prove it (Mach-O UUID match,
   `codesign` verify, internal backend host absent). The App Store submission is the same `N.1` upload.

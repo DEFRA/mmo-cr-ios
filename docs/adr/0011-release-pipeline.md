@@ -136,6 +136,8 @@ certificate and key into an empty store, adding the Test and Prod profiles, and 
   promotions, within the accepted 35-day / 30-day limits (ADR-0021, Amendments).
   **Amended again 2026-10:** one run from Dev to App Store with `dev`/`test`/`prod` stage inputs and a separate
   compile job; the `dev_external` proof of concept is retired (ADR-0021, Amendments).
+  **Amended 2026-12:** job IDs and GitHub Environments aligned 1:1 with CDP and Android (`dev`, `test`,
+  `perf-test`, `ext-test`, `pre-prod`, `production`, plus `release-build` for compile) — see ADR-0021, Amendments.
 - **2026-09 — release tagging and trigger** (supersedes decision 2's triggers and 3a's overrides):
   - *iOS CI* publishes the tag on every merge to `main` **except Dependabot merges** (detected from the commit's
     PR), and on a manual run with `publish_release_tag: true` (default `false`); always after build and tests

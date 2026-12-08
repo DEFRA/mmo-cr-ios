@@ -76,6 +76,7 @@ jobs:
         run: bundle exec fastlane test
 
       - name: Convert coverage to SonarQube generic format
+        timeout-minutes: 3
         run: bash .github/workflows/scripts/convert-coverage.sh
 
       - name: Upload test results artifact

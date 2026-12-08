@@ -7,4 +7,4 @@ if [ -z "$XCRESULT" ]; then
   exit 1
 fi
 
-bash scripts/xccov-to-sonarqube-generic.sh "$XCRESULT" > sonar-coverage.xml
+ruby scripts/xccov_to_sonarqube.rb "$XCRESULT" > sonar-coverage.xml

@@ -33,14 +33,14 @@ class AppConfigTest < Minitest::Test
   # The CI schema guard: the committed allow-list must always load.
   def test_committed_schema_is_valid
     keys = AppConfig.load_schema
-    assert_equal "url", keys.dig("API_BASE_URL", "type")
-    assert keys.dig("API_BASE_URL", "required")
+    assert_equal "url", keys.dig("BACKEND_BASE_URL", "type")
+    assert keys.dig("BACKEND_BASE_URL", "required")
   end
 
   def test_from_env_reports_problems_as_fastlane_user_errors
     error = assert_raises(FastlaneCore::Interface::FastlaneError) { AppConfig.from_env!("{}") }
-    assert_match(/CR_APP_CFG_API_BASE_URL is required/, error.message)
-    assert_equal "https://a.example", AppConfig.from_env!('{"CR_APP_CFG_API_BASE_URL":"https://a.example"}').values["API_BASE_URL"]
+    assert_match(/CR_APP_CFG_BACKEND_BASE_URL is required/, error.message)
+    assert_equal "https://a.example", AppConfig.from_env!('{"CR_APP_CFG_BACKEND_BASE_URL":"https://a.example"}').values["BACKEND_BASE_URL"]
   end
 
   def test_schema_rejects_secret_like_names

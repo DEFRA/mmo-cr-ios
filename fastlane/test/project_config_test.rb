@@ -92,17 +92,53 @@ class ProjectConfigTest < Minitest::Test
       plist = File.join(dir, "Info.plist")
       system(PLUTIL, "-create", "binary1", plist, exception: true)
       _out, err, status = run_script(plist, configuration: "Debug",
-                                            env: { "CR_APP_CFG_API_BASE_URL" => "http://localhost:3002" })
+                                            env: { "CR_APP_CFG_BACKEND_BASE_URL" => "http://localhost:3002" })
       assert status.success?, err
 
       written = read_plist(plist)
       assert_equal schema_keys.sort, written.fetch(CrRelease::AppConfig::PLIST_KEY).keys.sort
-      assert_equal "http://localhost:3002", written[CrRelease::AppConfig::PLIST_KEY]["API_BASE_URL"]
+      assert_equal "http://localhost:3002", written[CrRelease::AppConfig::PLIST_KEY]["BACKEND_BASE_URL"]
       assert_equal LOCALHOST_ONLY_ATS, written["NSAppTransportSecurity"]
 
-      run_script(plist, configuration: "Debug", env: { "CR_APP_CFG_API_BASE_URL" => "http://192.168.1.20:3002" })
+      run_script(plist, configuration: "Debug", env: { "CR_APP_CFG_BACKEND_BASE_URL" => "http://192.168.1.20:3002" })
       assert_equal %w[192.168.1.20 localhost],
                    read_plist(plist).dig("NSAppTransportSecurity", "NSExceptionDomains").keys.sort
+    end
+  end
+
+  # Regression test for a bug this guards against directly: a renamed/retired schema key
+  # (ADR-0030's API_BASE_URL -> BACKEND_BASE_URL) left over in a developer's Config/Local.xcconfig
+  # used to be silently ignored -- every catch-record submission mysteriously stayed queued, with
+  # no warning anywhere pointing at the actual cause (see CatchRecordServicesFactory/
+  # ReferenceDataSyncCoordinator's own new "not configured" logging for the runtime half of this
+  # fix). The script must now warn, loudly, on build.
+  def test_script_warns_on_an_unrecognised_CR_APP_CFG_key
+    skip "needs macOS plutil" unless File.executable?(PLUTIL)
+    Dir.mktmpdir do |dir|
+      plist = File.join(dir, "Info.plist")
+      system(PLUTIL, "-create", "binary1", plist, exception: true)
+
+      _out, err, status = run_script(
+        plist, configuration: "Debug",
+        env: { "CR_APP_CFG_BACKEND_BASE_URL" => "http://localhost:3002", "CR_APP_CFG_API_BASE_URL" => "http://stale.invalid" }
+      )
+
+      assert status.success?, err
+      assert_match(/warning: CR_APP_CFG_API_BASE_URL is set but is not a recognised app-config key/, err)
+    end
+  end
+
+  def test_script_does_not_warn_for_a_recognised_key_or_an_unset_one
+    skip "needs macOS plutil" unless File.executable?(PLUTIL)
+    Dir.mktmpdir do |dir|
+      plist = File.join(dir, "Info.plist")
+      system(PLUTIL, "-create", "binary1", plist, exception: true)
+
+      _out, err, status = run_script(plist, configuration: "Debug",
+                                            env: { "CR_APP_CFG_BACKEND_BASE_URL" => "http://localhost:3002" })
+
+      assert status.success?, err
+      refute_match(/not a recognised app-config key/, err)
     end
   end
 end

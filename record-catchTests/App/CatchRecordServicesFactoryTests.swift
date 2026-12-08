@@ -84,6 +84,52 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         XCTAssertTrue(services.platform is CatchRecordPlatformService)
     }
 
+    // MARK: - Logging (DEFRA "must log errors" requirement — security.instructions.md)
+    //
+    // A not-yet-configured backend must never degrade silently: without this log line there is no
+    // way to tell a misconfigured/unreachable backend apart from a device that is simply offline
+    // (see `CatchRecordSubmissionCoordinator`'s own logging of the resulting `invalidConfiguration`
+    // failures).
+
+    func test_make_whenBaseURLNotConfigured_logsDiagnostic() async {
+        let logSink = RecordingNetworkLogSink()
+
+        _ = CatchRecordServicesFactory.make(
+            authenticator: { FakeAuthenticator() },
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), service: .catchRecord, allowsInsecureHTTP: true) },
+            logSink: logSink
+        )
+
+        XCTAssertEqual(logSink.messages.count, 1)
+        XCTAssertTrue(logSink.messages[0].contains("not configured"))
+        XCTAssertTrue(logSink.messages[0].contains("BACKEND_BASE_URL"))
+    }
+
+    func test_make_whenBaseURLConfigured_logsNothing() async {
+        let logSink = RecordingNetworkLogSink()
+
+        _ = CatchRecordServicesFactory.make(
+            authenticator: { FakeAuthenticator() },
+            configuration: { try APIConfiguration(bundle: Self.configuredBundle(), service: .catchRecord, allowsInsecureHTTP: true) },
+            logSink: logSink
+        )
+
+        XCTAssertTrue(logSink.messages.isEmpty)
+    }
+
+    func test_make_whenUITesting_logsNothing_regardlessOfConfiguration() async {
+        let logSink = RecordingNetworkLogSink()
+
+        _ = CatchRecordServicesFactory.make(
+            authenticator: { FakeAuthenticator() },
+            isUITesting: true,
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), service: .catchRecord, allowsInsecureHTTP: true) },
+            logSink: logSink
+        )
+
+        XCTAssertTrue(logSink.messages.isEmpty)
+    }
+
     private struct FakeInfoDictionary: InfoDictionaryProviding {
         let values: [String: Any]
         func object(forInfoDictionaryKey key: String) -> Any? { values[key] }

@@ -123,6 +123,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
     private let draftStore: CatchRecordDraftStoring
     private let vesselProvider: VesselProviding
     private let isOnline: () -> Bool
+    private let logSink: NetworkLogSink
     private var isFlushing = false
     private var flushAgainRequested = false
     /// Every submission attempt currently running, keyed by `localID` — so a reconnect-triggered
@@ -137,12 +138,14 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         service: CatchRecordServicing,
         draftStore: CatchRecordDraftStoring,
         vesselProvider: VesselProviding = SyncedVesselSearchProvider(),
-        isOnline: @escaping () -> Bool
+        isOnline: @escaping () -> Bool,
+        logSink: NetworkLogSink = OSLogNetworkLogSink()
     ) {
         self.service = service
         self.draftStore = draftStore
         self.vesselProvider = vesselProvider
         self.isOnline = isOnline
+        self.logSink = logSink
     }
 
     func enqueue(_ draft: CatchRecordDraft) async {
@@ -246,10 +249,12 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 
         guard let payload = try? await draftStore.loadDraft(localID: localID) else {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "missing_local_draft")
+            logSubmissionFailure(errorCode: "missing_local_draft", retry: false)
             return .failedPermanently
         }
         guard let progress = try? await draftStore.submissionProgress(localID: localID) else {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "missing_queue_progress")
+            logSubmissionFailure(errorCode: "missing_queue_progress", retry: false)
             return .failedPermanently
         }
 
@@ -260,9 +265,11 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
             replacement = try CatchRecordPayloadMapper.map(payload: payload, vessel: resolvedVessel)
         } catch let mappingError as CatchRecordMappingError {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: mappingError.errorCode)
+            logSubmissionFailure(errorCode: mappingError.errorCode, retry: false)
             return .failedPermanently
         } catch {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "mapping_unknown_error")
+            logSubmissionFailure(errorCode: "mapping_unknown_error", retry: false)
             return .failedPermanently
         }
 
@@ -297,16 +304,35 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
                 || apiError == .invalidConfiguration
                 || apiError.isUnauthorized
                 || Self.isIdempotencyRequestInProgress(apiError)
+            let errorCode = apiError.errorCode ?? Self.fallbackErrorCode(for: apiError)
             if isRetryableForSubmission {
-                try? await draftStore.markSubmissionFailed(localID: localID, permanent: false, errorCode: apiError.errorCode ?? Self.fallbackErrorCode(for: apiError))
+                try? await draftStore.markSubmissionFailed(localID: localID, permanent: false, errorCode: errorCode)
+                // Always logged — this is the only visible signal that distinguishes "genuinely
+                // offline" from a misconfigured/unreachable backend or an auth problem, both of
+                // which also resolve to `.queued` here (see the comment above). Never includes the
+                // draft's own content — only the machine-readable error code and whether it will
+                // be retried.
+                logSubmissionFailure(errorCode: errorCode, retry: true)
                 return .queued
             }
-            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: apiError.errorCode ?? Self.fallbackErrorCode(for: apiError))
+            await revertToDraftAfterPermanentFailure(localID: localID, errorCode: errorCode)
+            logSubmissionFailure(errorCode: errorCode, retry: false)
             return .failedPermanently
         } catch {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "submission_unknown_error")
+            logSubmissionFailure(errorCode: "submission_unknown_error", retry: false)
             return .failedPermanently
         }
+    }
+
+    /// Logs one submission attempt's failure outcome via `logSink` (DEFRA mobile "must log
+    /// errors" requirement — security.instructions.md). Deliberately carries only the
+    /// already-non-sensitive, machine-readable `errorCode` (see `markSubmissionFailed`) and
+    /// whether the queue will retry — never the draft's own content, never the local record id
+    /// (a device-local identifier with no diagnostic value on its own), so there is nothing here
+    /// that could leak personal data into device logs.
+    private func logSubmissionFailure(errorCode: String, retry: Bool) {
+        logSink.log("Catch record submission failed: errorCode=\(errorCode) retry=\(retry)")
     }
 
     /// Resolves the vessel for an already-queued `payload` — the snapshot captured at selection

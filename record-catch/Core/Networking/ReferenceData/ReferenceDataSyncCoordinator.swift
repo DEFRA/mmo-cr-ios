@@ -195,19 +195,40 @@ extension ReferenceDataSyncCoordinator {
     /// - Parameter connectivityMonitor: kept weak inside the returned coordinator's `isOnline`
     ///   closure — matches `RootSessionCoordinator.make(connectivityMonitor:)`'s pattern of reusing
     ///   the app's single `NWPathMonitor`-backed instance rather than constructing a second one.
+    /// - Parameter configuration: Defaults to resolving the reference-data API's base URL from
+    ///   `Bundle.main`; injectable so tests can exercise the `FailingReferenceDataClient` fallback
+    ///   branch deterministically without depending on the test bundle's ambient `Info.plist`
+    ///   (mirrors `CatchRecordServicesFactory.make`'s own `configuration` seam — see its doc
+    ///   comment for why this matters: a developer's git-ignored `Config/Local.xcconfig` may
+    ///   legitimately set a real `CR_APP_CFG_BACKEND_BASE_URL` for manual testing, which would
+    ///   otherwise make a "not configured" test flake between machines).
+    /// - Parameter logSink: Where the "not configured" diagnostic below is written when
+    ///   `APIConfiguration` throws. Defaults to the standard `OSLogNetworkLogSink` (`networking`
+    ///   category); injectable so tests can assert the fallback is actually logged, never silent
+    ///   (DEFRA mobile "must log errors" requirement — mirrors `CatchRecordServicesFactory.make`'s
+    ///   own logging of this exact failure mode).
     @MainActor
     static func make(
         store: ReferenceDataStore,
-        connectivityMonitor: any ConnectivityMonitoring
+        connectivityMonitor: any ConnectivityMonitoring,
+        configuration: (() throws -> APIConfiguration) = { try APIConfiguration(service: .referenceData) },
+        logSink: NetworkLogSink = OSLogNetworkLogSink()
     ) -> ReferenceDataSyncCoordinator {
         let client: any ReferenceDataFetching
         do {
             client = RemoteReferenceDataClient(
                 httpClient: URLSessionHTTPClient(),
-                configuration: try APIConfiguration(service: .referenceData),
+                configuration: try configuration(),
                 tokenProvider: makeTokenProvider()
             )
         } catch {
+            // Never a silent degradation (DEFRA mobile "must log errors" requirement) — without
+            // this, a missing/invalid `BACKEND_BASE_URL` looks indistinguishable from the device
+            // simply being offline.
+            logSink.log(
+                "Reference-data API backend not configured (MMOCRAppConfig.BACKEND_BASE_URL missing/invalid)"
+                    + " — using FailingReferenceDataClient"
+            )
             client = FailingReferenceDataClient()
         }
         let service = ReferenceDataSyncService(client: client, store: store)

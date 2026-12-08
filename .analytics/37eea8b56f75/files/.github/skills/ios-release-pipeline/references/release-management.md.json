@@ -1,0 +1,28 @@
+{
+  "schema": "ai-attribution-file/2",
+  "path": ".github/skills/ios-release-pipeline/references/release-management.md",
+  "added": 10,
+  "counts": {
+    "aiCompletion": 0,
+    "aiChat": 0,
+    "aiAgent": 8,
+    "aiModified": 0,
+    "pasted": 0,
+    "typed": 0,
+    "untracked": 2
+  },
+  "ranges": {
+    "ai-agent": "12-13,38,42-43,46,78-79",
+    "untracked": "36-37"
+  },
+  "ai": [
+    [12, "a", "b06f10a9", 0],
+    [13, "a", "885f657e", 0],
+    [38, "a", "8d4f973c", 0],
+    [42, "a", "648b6856", 0],
+    [43, "a", "9594a0d5", 0],
+    [46, "a", "06a1479b", 0],
+    [78, "a", "f48015e5", 0],
+    [79, "a", "8e97ad8d", 0]
+  ]
+}

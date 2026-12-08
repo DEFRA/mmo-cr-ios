@@ -8,23 +8,38 @@ import SwiftUI
 struct SecondaryButton: View {
     let title: String
     var isDisabled: Bool = false
+    /// `true` while an async action triggered by this button is in flight — mirrors
+    /// `PrimaryButton.isLoading` exactly (inline `ProgressView`, disabled, `accessibilityLabel`
+    /// overridden with `loadingAccessibilityLabel`). Added for the submission-success screen's
+    /// "Download PDF" button (ADR-0029) rather than introducing a second button component.
+    var isLoading: Bool = false
+    /// Announced to VoiceOver while `isLoading` is `true`. Ignored otherwise.
+    var loadingAccessibilityLabel: String = ""
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(AppTypography.button)
-                .frame(maxWidth: .infinity)
-                .frame(height: AppControlSize.buttonHeight)
-                .foregroundStyle(AppColors.textPrimary)
-                .background(AppColors.surfaceMuted)
-                .overlay(
-                    Rectangle().stroke(AppColors.borderDefault, lineWidth: 1)
-                )
-                .opacity(isDisabled ? 0.5 : 1)
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .tint(AppColors.textPrimary)
+                } else {
+                    Text(title)
+                        .font(AppTypography.button)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: AppControlSize.buttonHeight)
+            .foregroundStyle(AppColors.textPrimary)
+            .background(AppColors.surfaceMuted)
+            .overlay(
+                Rectangle().stroke(AppColors.borderDefault, lineWidth: 1)
+            )
+            .opacity(isDisabled ? 0.5 : 1)
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
+        .disabled(isDisabled || isLoading)
+        .accessibilityLabel(isLoading ? loadingAccessibilityLabel : title)
     }
 }
 

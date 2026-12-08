@@ -9,6 +9,14 @@
 
 import Foundation
 
+/// The result of a successful `CatchRecordTransport.sendExpectingBinary(_:decoder:accepting:maxBytes:)`
+/// call (ADR-0029) — the raw bytes plus the response's (allow-listed, normalised) `Content-Type`,
+/// so a caller can act on which artifact type it actually received without re-parsing the header.
+nonisolated struct CatchRecordBinaryResponse: Equatable, Sendable {
+    let data: Data
+    let contentType: String
+}
+
 /// Shared transport used by every Catch Recording Service connector type. Resolves the bearer
 /// token, sends the request, logs it (method/path/status/duration — never headers, the token, or
 /// the body), maps any non-2xx status into `APIError.response`, and decodes the body on success.
@@ -76,6 +84,87 @@ nonisolated struct CatchRecordTransport: Sendable {
         decoder: JSONDecoder,
         decode: (Data) throws -> Item
     ) async throws -> Item {
+        let (data, _) = try await perform(request, decoder: decoder)
+        do {
+            return try decode(data)
+        } catch let decodingError as DecodingError {
+            throw APIError.decoding(String(describing: decodingError))
+        }
+    }
+
+    /// Convenience for a `204 No Content` route (e.g. abandon draft, remove favourite) — discards
+    /// the (expected-empty) body and surfaces only success/failure.
+    func sendExpectingNoContent(_ request: URLRequest, decoder: JSONDecoder) async throws {
+        _ = try await send(request, decoder: decoder) { _ in () }
+    }
+
+    /// Sends `request` expecting a **binary** (non-JSON) success body — the one submission-artifact
+    /// download route (ADR-0029) rather than every other JSON route above. Validates, in order,
+    /// strictly at this boundary before returning anything to the caller (security.instructions.md
+    /// "validate input at boundaries"; never trust an unexpected response blindly):
+    ///
+    /// 1. A 2xx status — otherwise the existing `APIError.response`/error-envelope mapping applies,
+    ///    exactly like every JSON route.
+    /// 2. The response's `Content-Type` media type (lower-cased, any `;` parameters stripped) is in
+    ///    `accepting` — an unexpected type (e.g. an HTML error page slipping through with a 2xx from
+    ///    a misbehaving proxy) throws `APIError.decoding`, never silently returned as if it were the
+    ///    expected file.
+    /// 3. The body is non-empty and at most `maxBytes`, cross-checked against any declared
+    ///    `Content-Length` header too (a declared length lying about the real body size is itself
+    ///    rejected) — bounds a malicious or corrupt oversized response before it is ever held
+    ///    entirely in memory.
+    /// 4. For a PDF (`application/pdf`), the body starts with the `%PDF-` magic number — a final,
+    ///    cheap content sniff so a byte stream matching none of the above but somehow carrying the
+    ///    right `Content-Type` is still rejected rather than written to disk and shared.
+    ///
+    /// Every failure reason is a fixed, non-sensitive string — never server-supplied text or any of
+    /// the response body — matching `CatchRecordErrorEnvelope`'s "server-authored text never becomes
+    /// user-facing copy or leaks into diagnostics" rule.
+    func sendExpectingBinary(
+        _ request: URLRequest,
+        decoder: JSONDecoder,
+        accepting: Set<String>,
+        maxBytes: Int = 10 * 1024 * 1024
+    ) async throws -> CatchRecordBinaryResponse {
+        let (data, response) = try await perform(request, decoder: decoder)
+
+        let contentType = Self.normalizedMediaType(response.value(forHTTPHeaderField: "Content-Type"))
+        guard accepting.contains(contentType) else {
+            throw APIError.decoding("unexpected content type")
+        }
+
+        guard !data.isEmpty, data.count <= maxBytes else {
+            throw APIError.decoding("response body size out of bounds")
+        }
+        if let declaredLength = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int.init),
+           declaredLength > maxBytes {
+            throw APIError.decoding("declared content length exceeds the maximum allowed size")
+        }
+
+        if contentType == "application/pdf" {
+            let pdfMagicNumber = Data("%PDF-".utf8)
+            guard data.starts(with: pdfMagicNumber) else {
+                throw APIError.decoding("response body is not a valid PDF")
+            }
+        }
+
+        return CatchRecordBinaryResponse(data: data, contentType: contentType)
+    }
+
+    /// Strips any `;`-separated parameters (e.g. `; charset=utf-8`) and lower-cases the remaining
+    /// media type, so `"Application/PDF; charset=binary"` and `"application/pdf"` compare equal.
+    private static func normalizedMediaType(_ rawValue: String?) -> String {
+        (rawValue ?? "")
+            .split(separator: ";", maxSplits: 1)[0]
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+    }
+
+    /// The shared request-send/log/error-mapping core both `send(_:decoder:decode:)` and
+    /// `sendExpectingBinary(_:decoder:accepting:maxBytes:)` build on — resolves the raw, still-
+    /// undecoded success body and its `HTTPURLResponse`, or throws the mapped `APIError` for any
+    /// non-2xx status or transport-level failure.
+    private func perform(_ request: URLRequest, decoder: JSONDecoder) async throws -> (Data, HTTPURLResponse) {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? "unknown"
         let startedAt = Date()
@@ -100,11 +189,7 @@ nonisolated struct CatchRecordTransport: Sendable {
                 throw APIError.response(status: statusCode, details: details)
             }
 
-            do {
-                return try decode(data)
-            } catch let decodingError as DecodingError {
-                throw APIError.decoding(String(describing: decodingError))
-            }
+            return (data, response)
         } catch let error as APIError {
             throw error
         } catch let error as URLError {
@@ -112,12 +197,6 @@ nonisolated struct CatchRecordTransport: Sendable {
             logger.log(NetworkLogEntry(method: method, path: path, statusCode: nil, durationSeconds: duration))
             throw Self.mapURLError(error)
         }
-    }
-
-    /// Convenience for a `204 No Content` route (e.g. abandon draft, remove favourite) — discards
-    /// the (expected-empty) body and surfaces only success/failure.
-    func sendExpectingNoContent(_ request: URLRequest, decoder: JSONDecoder) async throws {
-        _ = try await send(request, decoder: decoder) { _ in () }
     }
 
     /// Maps a transport-level `URLError` (i.e. no HTTP response was ever received) to `APIError`.
@@ -195,6 +274,16 @@ nonisolated enum CatchRecordRequestValidation {
         let oneMebibyte = 1024 * 1024
         guard data.count <= oneMebibyte else {
             throw APIError.invalidRequest(reason: "complete replacement payload exceeds 1 MiB (\(data.count) bytes)")
+        }
+    }
+
+    /// A path-segment resource id (e.g. `catchRecordId`) must be non-empty and must not be `.`/`..`
+    /// — defence in depth against a malformed/malicious value ever reaching a URL path segment,
+    /// even though every current caller already sources this value from a trusted server response
+    /// (ADR-0029 §3; mirrors the service's own equivalent client-side-boundary discipline).
+    static func validateResourceID(_ id: String) throws {
+        guard !id.isEmpty, id != ".", id != ".." else {
+            throw APIError.invalidRequest(reason: "resource id must be a non-empty, non-relative path segment")
         }
     }
 }

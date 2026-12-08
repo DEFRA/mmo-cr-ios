@@ -50,7 +50,12 @@ enum CatchRecordServicesFactory {
     ) -> CatchRecordServices {
         guard !isUITesting else {
             return CatchRecordServices(
-                catchRecords: StubCatchRecordService(),
+                catchRecords: StubCatchRecordService(
+                    artifactDownload: .samplePDF,
+                    error: LaunchArguments.current.contains(.catchRecordSubmissionSuccessDownloadFails)
+                        ? APIError.response(status: 500, details: nil)
+                        : nil
+                ),
                 vesselFavourites: StubVesselFavouritesService(),
                 platform: StubCatchRecordPlatformService()
             )

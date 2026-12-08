@@ -68,9 +68,9 @@ final class CatchRecordRouterTests: XCTestCase {
         let sut = CatchRecordRouter()
         sut.startNew()
 
-        sut.setPath([.submissionSuccess(referenceNumber: "REF")])
+        sut.setPath([.submissionSuccess(referenceNumber: "REF", receipt: nil)])
 
-        XCTAssertEqual(sut.path, [.submissionSuccess(referenceNumber: "REF")])
+        XCTAssertEqual(sut.path, [.submissionSuccess(referenceNumber: "REF", receipt: nil)])
     }
 
     // MARK: - replaceCurrent (see ADR-0013 amendment — vessel selection is a one-time step)
@@ -124,7 +124,7 @@ final class CatchRecordRouterTests: XCTestCase {
     func test_shouldPersistDraft_onSubmissionSuccess_isFalse() {
         XCTAssertFalse(
             CatchRecordRouter.shouldPersistDraft(
-                path: [.submissionSuccess(referenceNumber: "REF")],
+                path: [.submissionSuccess(referenceNumber: "REF", receipt: nil)],
                 vessel: "ACHILLES"
             )
         )

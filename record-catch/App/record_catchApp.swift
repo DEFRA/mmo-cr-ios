@@ -70,6 +70,11 @@ struct RecordCatchApp: App {
     // (ADR-0028). Built here only so the connector has a real, app-wide construction path.
     @State private var catchRecordServices: CatchRecordServices
 
+    // Submission-receipt PDF download (ADR-0029): composes the same `catchRecordServices.catchRecords`
+    // connector with `ReceiptFileStore`, so "Download PDF" on the submission success screen uses the
+    // identical signed-in session/UI-test seam as every other Catch Recording Service call.
+    @State private var submissionReceiptDownloader: any SubmissionReceiptDownloading
+
     // Submission queue (ADR-0028): the single app-wide `CatchRecordSubmissionCoordinator`, so
     // every "Accept and submit trip details" across the app shares the same in-flight queue state
     // (never two independent coordinators racing to send the same record). Holds its own
@@ -93,6 +98,11 @@ struct RecordCatchApp: App {
         ))
         let services = CatchRecordServicesFactory.make(authenticator: { coordinator.sharedAuthenticator })
         _catchRecordServices = State(initialValue: services)
+        _submissionReceiptDownloader = State(initialValue: CatchRecordReceiptDownloader(service: services.catchRecords))
+        // A killed app (e.g. force-quit mid-share) can leave a downloaded receipt behind — purge any
+        // such leftovers once, synchronously, before anything else can read or add to the folder
+        // (ADR-0029 §4 — never retain a downloaded receipt longer than its one presentation needs).
+        ReceiptFileStore().removeAllReceipts()
         // Mirrors `ReferenceDataSyncCoordinator.make`'s own UI-test seam: `-uiTest*` launches
         // never run the reference-data sync pipeline, so vessels are never actually downloaded —
         // `StubVesselProvider` keeps submission mapping deterministic for any UI test that
@@ -118,6 +128,7 @@ struct RecordCatchApp: App {
                 .environment(\.connectivityMonitor, connectivityMonitor)
                 .environment(\.referenceDataSyncStatus, referenceDataSyncCoordinator)
                 .environment(\.catchRecordSubmissionQueue, catchRecordSubmissionCoordinator)
+                .environment(\.submissionReceiptDownloader, submissionReceiptDownloader)
                 // The design system (`AppColors`) mirrors the GOV.UK Design System, which is
                 // light-only: every colour (backgrounds, borders, text) is a fixed literal
                 // rather than a Dark Mode-adaptive one. Without forcing `.light` here, controls

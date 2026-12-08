@@ -15,6 +15,16 @@ enum OfflineMapLogger {
     )
 
     static func logLoadFailure(layer: String, error: Error) {
-        logger.error("Failed to load offline map layer \(layer, privacy: .public): \(String(describing: error), privacy: .public)")
+        let description = String(describing: error)
+        logger.error("Failed to load offline map layer \(layer, privacy: .public): \(description, privacy: .public)")
+    }
+
+    /// The base tile is synthesised with `UIGraphicsImageRenderer` at runtime; this almost never
+    /// fails, but if the platform's graphics stack can't encode the PNG (e.g. under severe memory
+    /// or GPU/WindowServer pressure), falling back to an empty `Data()` would silently hand MapKit
+    /// a broken tile with no error raised anywhere — a blank offline map with no diagnostic trail.
+    /// Log it so it's visible, even though a hardcoded fallback tile keeps the map itself showing.
+    static func logTileRenderFallback() {
+        logger.error("BlankOfflineTileOverlay failed to render its tile dynamically; using the built-in fallback PNG")
     }
 }

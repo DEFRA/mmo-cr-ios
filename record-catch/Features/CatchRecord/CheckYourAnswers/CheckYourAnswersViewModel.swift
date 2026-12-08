@@ -188,8 +188,8 @@ final class CheckYourAnswersViewModel {
 
         let outcome = await submissionQueue.submitNow(localID: draft.localID, timeout: Self.onlineSubmissionTimeout)
         switch outcome {
-        case .submitted:
-            router.push(.submissionSuccess(referenceNumber: referenceNumber))
+        case .submitted(let receipt):
+            router.push(.submissionSuccess(referenceNumber: referenceNumber, receipt: receipt))
         case .queued:
             router.push(.submissionSaved(referenceNumber: referenceNumber))
         case .failedPermanently:

@@ -7,21 +7,39 @@ platform :ios do
       devices: [CrRelease::SIMULATOR],
       build_for_testing: true,
       skip_testing: ["record-catchUITests"],
+      code_coverage: true,
       derived_data_path: "DerivedData"
     )
   end
 
-  desc "Build and run the unit tests with code coverage (used by CI). UI tests are excluded for now."
+  desc "Run the unit tests with code coverage against the build produced by `build` (used by CI). UI tests are excluded for now."
   lane :test do
     run_tests(
       project: CrRelease::PROJECT,
       scheme: CrRelease::SCHEME,
       devices: [CrRelease::SIMULATOR],
+      test_without_building: true,
       skip_testing: ["record-catchUITests"],
       code_coverage: true,
       result_bundle: true,
       output_directory: "fastlane/test_output",
-      derived_data_path: "DerivedData"
+      derived_data_path: "DerivedData",
+      # Bounds every individual test's run time so a single hung test (e.g. MKMapView start-up on a
+      # headless CI simulator) fails with its name in the log instead of exhausting the whole job's
+      # timeout and getting reported as "The operation was canceled."
+      #
+      # -parallel-testing-worker-count caps how many Simulator clones xcodebuild runs concurrently.
+      # The shared scheme marks test targets `parallelizable`, and by default Xcode sizes the worker
+      # pool to the host's core count. That's fine on an 8-core dev Mac, but GitHub's `macos-26`
+      # runner has only 3 cores and 7 GB RAM (see actions/runner-images spec) — running several full
+      # Simulator clones (SpringBoard, WindowServer, the test host) concurrently on that little
+      # headroom starves whichever clone draws the short straw, and *whatever test happens to be
+      # running on it at that moment* fails with an unrelated-looking "TEST EXECUTE FAILED". That's
+      # the actual cause of the sporadic single-test CI failures we've seen (a map-rendering test,
+      # then an unrelated keychain test) that never reproduce locally. Capping the worker count to 2
+      # keeps CI reliable without going fully serial; local/Xcode runs are unaffected since the
+      # scheme itself is untouched.
+      xcargs: "-test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 -parallel-testing-worker-count 2"
     )
   end
 end

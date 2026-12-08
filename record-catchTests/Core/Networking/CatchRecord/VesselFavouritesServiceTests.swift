@@ -26,7 +26,7 @@ final class VesselFavouritesServiceTests: XCTestCase {
 
     private func makeSUT(httpClient: HTTPPerforming) throws -> VesselFavouritesService {
         let configuration = try APIConfiguration(
-            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["API_BASE_URL": baseURL.absoluteString]]),
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": baseURL.absoluteString]]),
             allowsInsecureHTTP: true
         )
         return VesselFavouritesService(httpClient: httpClient, configuration: configuration, tokenProvider: StaticTokenProvider(token: nil))

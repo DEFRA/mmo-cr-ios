@@ -204,7 +204,7 @@ extension ReferenceDataSyncCoordinator {
         do {
             client = RemoteReferenceDataClient(
                 httpClient: URLSessionHTTPClient(),
-                configuration: try APIConfiguration(),
+                configuration: try APIConfiguration(service: .referenceData),
                 tokenProvider: makeTokenProvider()
             )
         } catch {

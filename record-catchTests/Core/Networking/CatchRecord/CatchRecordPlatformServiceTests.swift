@@ -26,7 +26,7 @@ final class CatchRecordPlatformServiceTests: XCTestCase {
 
     private func makeSUT(httpClient: HTTPPerforming) throws -> CatchRecordPlatformService {
         let configuration = try APIConfiguration(
-            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["API_BASE_URL": baseURL.absoluteString]]),
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": baseURL.absoluteString]]),
             allowsInsecureHTTP: true
         )
         return CatchRecordPlatformService(httpClient: httpClient, configuration: configuration, tokenProvider: StaticTokenProvider(token: "secret"))

@@ -2,8 +2,9 @@
 //  APIConfigurationTests.swift
 //  record-catchTests
 //
-//  Covers APIConfiguration's Info.plist resolution and scheme validation (see ADR-0020 §2).
-//  100% coverage target — this is a security-relevant / error-handling path.
+//  Covers APIConfiguration's Info.plist resolution and scheme validation (see ADR-0020 §2,
+//  consolidated by ADR-0030). 100% coverage target — this is a security-relevant / error-handling
+//  path.
 //
 
 import XCTest
@@ -20,16 +21,16 @@ final class APIConfigurationTests: XCTestCase {
         }
     }
 
-    private func makeBundle(apiBaseURL: Any?) -> FakeInfoDictionary {
+    private func makeBundle(backendBaseURL: Any?) -> FakeInfoDictionary {
         var bundle = FakeInfoDictionary()
-        if let apiBaseURL {
-            bundle.values["MMOCRAppConfig"] = ["API_BASE_URL": apiBaseURL]
+        if let backendBaseURL {
+            bundle.values["MMOCRAppConfig"] = ["BACKEND_BASE_URL": backendBaseURL]
         }
         return bundle
     }
 
     func test_init_succeeds_withValidHTTPSURL() throws {
-        let bundle = makeBundle(apiBaseURL: "https://api.example.com")
+        let bundle = makeBundle(backendBaseURL: "https://api.example.com")
 
         let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
 
@@ -37,7 +38,7 @@ final class APIConfigurationTests: XCTestCase {
     }
 
     func test_init_succeeds_withHTTPURL_whenInsecureHTTPAllowed() throws {
-        let bundle = makeBundle(apiBaseURL: "http://localhost:3002")
+        let bundle = makeBundle(backendBaseURL: "http://localhost:3002")
 
         let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)
 
@@ -45,7 +46,7 @@ final class APIConfigurationTests: XCTestCase {
     }
 
     func test_init_throwsInvalidConfiguration_whenKeyMissing() {
-        let bundle = makeBundle(apiBaseURL: nil)
+        let bundle = makeBundle(backendBaseURL: nil)
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -53,7 +54,7 @@ final class APIConfigurationTests: XCTestCase {
     }
 
     func test_init_throwsInvalidConfiguration_whenValueBlank() {
-        let bundle = makeBundle(apiBaseURL: "   ")
+        let bundle = makeBundle(backendBaseURL: "   ")
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -62,7 +63,7 @@ final class APIConfigurationTests: XCTestCase {
 
     func test_init_throwsInvalidConfiguration_whenValueMalformed() {
         // A string with only whitespace/control characters fails `URL(string:)`.
-        let bundle = makeBundle(apiBaseURL: "\n\t")
+        let bundle = makeBundle(backendBaseURL: "\n\t")
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -71,7 +72,7 @@ final class APIConfigurationTests: XCTestCase {
 
     func test_init_throwsInvalidConfiguration_forHTTPURL_whenInsecureHTTPNotAllowed() {
         // Simulates a non-DEBUG (Release) build encountering a plain-HTTP base URL.
-        let bundle = makeBundle(apiBaseURL: "http://localhost:3002")
+        let bundle = makeBundle(backendBaseURL: "http://localhost:3002")
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -106,16 +107,17 @@ final class APIConfigurationTests: XCTestCase {
 
     func test_init_throwsInvalidConfiguration_whenBaseURLEmpty() {
         // The build phase writes an empty string for a schema key with no local value.
-        let bundle = makeBundle(apiBaseURL: "")
+        let bundle = makeBundle(backendBaseURL: "")
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
         }
     }
 
-    func test_init_throwsInvalidConfiguration_whenOnlyLegacyFlatKeyPresent() {
-        // The retired flat `APIBaseURL` key must never be read.
+    func test_init_throwsInvalidConfiguration_whenOnlyLegacyKeyPresent() {
+        // The retired `API_BASE_URL`/flat `APIBaseURL` keys must never be read.
         var bundle = FakeInfoDictionary()
+        bundle.values["MMOCRAppConfig"] = ["API_BASE_URL": "https://api.example.com"]
         bundle.values["APIBaseURL"] = "https://api.example.com"
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle, allowsInsecureHTTP: true)) {
@@ -143,7 +145,7 @@ final class APIConfigurationTests: XCTestCase {
     // `init(bundle:allowsInsecureHTTP:)` above), which is otherwise never called in this suite.
 
     func test_init_bundleOnly_succeeds_withHTTPURL() throws {
-        let bundle = makeBundle(apiBaseURL: "http://localhost:3002")
+        let bundle = makeBundle(backendBaseURL: "http://localhost:3002")
 
         let configuration = try APIConfiguration(bundle: bundle)
 
@@ -151,7 +153,7 @@ final class APIConfigurationTests: XCTestCase {
     }
 
     func test_init_bundleOnly_throwsInvalidConfiguration_whenKeyMissing() {
-        let bundle = makeBundle(apiBaseURL: nil)
+        let bundle = makeBundle(backendBaseURL: nil)
 
         XCTAssertThrowsError(try APIConfiguration(bundle: bundle)) {
             XCTAssertEqual($0 as? APIError, .invalidConfiguration)
@@ -165,7 +167,7 @@ final class APIConfigurationTests: XCTestCase {
     /// appends its own leading-`/`-prefixed path segments, so a trailing slash left in would produce
     /// a doubled `//` in every assembled request URL.
     func test_init_stripsASingleTrailingSlash_fromTheBaseURL() throws {
-        let bundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service/")
+        let bundle = makeBundle(backendBaseURL: "https://api.example.com/catch-record-service/")
 
         let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
 
@@ -174,7 +176,7 @@ final class APIConfigurationTests: XCTestCase {
 
     /// Defensive: strips *every* trailing slash, not just one, in case of a doubled paste.
     func test_init_stripsMultipleTrailingSlashes_fromTheBaseURL() throws {
-        let bundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service///")
+        let bundle = makeBundle(backendBaseURL: "https://api.example.com/catch-record-service///")
 
         let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
 
@@ -184,7 +186,7 @@ final class APIConfigurationTests: XCTestCase {
     /// A base URL with no path at all (bare host) is left unchanged — there is no trailing slash to
     /// strip, and the result must still be usable as a base for route assembly.
     func test_init_leavesABareHostURL_unchanged() throws {
-        let bundle = makeBundle(apiBaseURL: "https://api.example.com")
+        let bundle = makeBundle(backendBaseURL: "https://api.example.com")
 
         let configuration = try APIConfiguration(bundle: bundle, allowsInsecureHTTP: false)
 
@@ -195,8 +197,8 @@ final class APIConfigurationTests: XCTestCase {
     /// same single-slash path as one built against the already-clean equivalent (see
     /// `CatchRecordEndpointTests` for the route-builder's own coverage of this join).
     func test_init_trailingSlashBaseURL_assemblesTheSameCatchRecordRoute_asACleanOne() throws {
-        let trailingSlashBundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service/")
-        let cleanBundle = makeBundle(apiBaseURL: "https://api.example.com/catch-record-service")
+        let trailingSlashBundle = makeBundle(backendBaseURL: "https://api.example.com/catch-record-service/")
+        let cleanBundle = makeBundle(backendBaseURL: "https://api.example.com/catch-record-service")
 
         let trailingSlashConfiguration = try APIConfiguration(bundle: trailingSlashBundle, allowsInsecureHTTP: false)
         let cleanConfiguration = try APIConfiguration(bundle: cleanBundle, allowsInsecureHTTP: false)
@@ -211,8 +213,8 @@ final class APIConfigurationTests: XCTestCase {
     /// Same end-to-end check for a reference-data route, confirming the stripping fix benefits both
     /// connectors that share `APIConfiguration` (ADR-0018/ADR-0025).
     func test_init_trailingSlashBaseURL_assemblesTheSameReferenceDataRoute_asACleanOne() throws {
-        let trailingSlashBundle = makeBundle(apiBaseURL: "https://api.example.com/reference-data-service/")
-        let cleanBundle = makeBundle(apiBaseURL: "https://api.example.com/reference-data-service")
+        let trailingSlashBundle = makeBundle(backendBaseURL: "https://api.example.com/reference-data-service/")
+        let cleanBundle = makeBundle(backendBaseURL: "https://api.example.com/reference-data-service")
 
         let trailingSlashConfiguration = try APIConfiguration(bundle: trailingSlashBundle, allowsInsecureHTTP: false)
         let cleanConfiguration = try APIConfiguration(bundle: cleanBundle, allowsInsecureHTTP: false)
@@ -222,5 +224,49 @@ final class APIConfigurationTests: XCTestCase {
 
         XCTAssertEqual(trailingSlashRequest.url, cleanRequest.url)
         XCTAssertEqual(trailingSlashRequest.url?.absoluteString, "https://api.example.com/reference-data-service/api/v1/reference-data/vessels")
+    }
+
+    // MARK: init(bundle:service:) — appends each service's fixed path prefix (ADR-0030).
+
+    func test_init_service_referenceData_appendsFixedPathPrefix() throws {
+        let bundle = makeBundle(backendBaseURL: "https://gateway.example.gov.uk")
+
+        let configuration = try APIConfiguration(bundle: bundle, service: .referenceData, allowsInsecureHTTP: false)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://gateway.example.gov.uk/reference-data-service")
+    }
+
+    func test_init_service_catchRecord_appendsFixedPathPrefix() throws {
+        let bundle = makeBundle(backendBaseURL: "https://gateway.example.gov.uk")
+
+        let configuration = try APIConfiguration(bundle: bundle, service: .catchRecord, allowsInsecureHTTP: false)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://gateway.example.gov.uk/catch-record-service")
+    }
+
+    func test_init_service_bundleOnly_appendsFixedPathPrefix() throws {
+        // The test target always compiles DEBUG — exercises the convenience initialiser's
+        // forwarding to `init(bundle:service:allowsInsecureHTTP:)`.
+        let bundle = makeBundle(backendBaseURL: "http://localhost:3002")
+
+        let configuration = try APIConfiguration(bundle: bundle, service: .catchRecord)
+
+        XCTAssertEqual(configuration.baseURL.absoluteString, "http://localhost:3002/catch-record-service")
+    }
+
+    func test_init_service_throwsInvalidConfiguration_whenBaseURLNotConfigured() {
+        let bundle = makeBundle(backendBaseURL: nil)
+
+        XCTAssertThrowsError(try APIConfiguration(bundle: bundle, service: .referenceData, allowsInsecureHTTP: true)) {
+            XCTAssertEqual($0 as? APIError, .invalidConfiguration)
+        }
+    }
+
+    func test_init_service_throwsInvalidConfiguration_forHTTPURL_whenInsecureHTTPNotAllowed() {
+        let bundle = makeBundle(backendBaseURL: "http://localhost:3002")
+
+        XCTAssertThrowsError(try APIConfiguration(bundle: bundle, service: .catchRecord, allowsInsecureHTTP: false)) {
+            XCTAssertEqual($0 as? APIError, .invalidConfiguration)
+        }
     }
 }

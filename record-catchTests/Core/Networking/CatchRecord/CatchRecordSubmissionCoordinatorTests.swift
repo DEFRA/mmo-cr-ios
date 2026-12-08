@@ -354,7 +354,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
     /// Regression test for the bug where submitting always showed "Could not submit your catch
     /// record. Check your connection and try again" regardless of actual connectivity: whenever
-    /// `CATCH_RECORD_API_BASE_URL` is not yet configured for a stage/build,
+    /// `BACKEND_BASE_URL` is not yet configured for a stage/build,
     /// `CatchRecordServicesFactory` substitutes `FailingCatchRecordService`, which throws
     /// `APIError.invalidConfiguration` from every call — a deployment/environment problem the user
     /// cannot fix, and nothing to do with their device's connectivity. This must be queued and

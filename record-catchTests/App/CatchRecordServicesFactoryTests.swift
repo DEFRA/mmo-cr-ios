@@ -2,18 +2,18 @@
 //  CatchRecordServicesFactoryTests.swift
 //  record-catchTests
 //
-//  Covers `CatchRecordServicesFactory.make` (ADR-0025): an explicit, empty `InfoDictionaryProviding`
-//  double (see `unconfiguredBundle()`) is injected via the `configuration` seam so
-//  `APIConfiguration(key:)` deterministically throws here, exercising the `Failing*` fallback
-//  branch the factory exists to provide a safe degradation for — mirrors
-//  `ReferenceDataSyncCoordinatorTests`'s "misconfigured Info.plist" factory test.
+//  Covers `CatchRecordServicesFactory.make` (ADR-0025, consolidated by ADR-0030): an explicit,
+//  empty `InfoDictionaryProviding` double (see `unconfiguredBundle()`) is injected via the
+//  `configuration` seam so `APIConfiguration(service:)` deterministically throws here, exercising
+//  the `Failing*` fallback branch — mirrors `ReferenceDataSyncCoordinatorTests`'s "misconfigured
+//  Info.plist" factory test.
 //
 //  Deliberately does NOT rely on `Bundle.main` (the default `configuration` argument) having no
-//  `CATCH_RECORD_API_BASE_URL` entry: a developer's git-ignored `Config/Local.xcconfig` may
-//  legitimately set `CR_APP_CFG_CATCH_RECORD_API_BASE_URL` for manual testing against a real
-//  backend, which bakes a real value into the test bundle's `Info.plist` and would otherwise make
-//  this test flake between machines/configurations (see `testing.instructions.md` — no implicit
-//  ambient state, inject dependencies via protocols).
+//  `BACKEND_BASE_URL` entry: a developer's git-ignored `Config/Local.xcconfig` may legitimately
+//  set `CR_APP_CFG_BACKEND_BASE_URL` for manual testing against a real backend, which bakes a real
+//  value into the test bundle's `Info.plist` and would otherwise make this test flake between
+//  machines/configurations (see `testing.instructions.md` — no implicit ambient state, inject
+//  dependencies via protocols).
 //
 
 import XCTest
@@ -26,7 +26,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
             isUITesting: false,
-            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), service: .catchRecord, allowsInsecureHTTP: true) }
         )
 
         await XCTAssertThrowsErrorAsync(try await services.catchRecords.retrieveCatchRecord(catchRecordId: "cr-1")) {
@@ -49,7 +49,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
             isUITesting: false,
-            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+            configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), service: .catchRecord, allowsInsecureHTTP: true) }
         )
 
         XCTAssertTrue(services.catchRecords is FailingCatchRecordService)
@@ -64,7 +64,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
             isUITesting: true,
-            configuration: { try APIConfiguration(bundle: Self.configuredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+            configuration: { try APIConfiguration(bundle: Self.configuredBundle(), service: .catchRecord, allowsInsecureHTTP: true) }
         )
 
         XCTAssertTrue(services.catchRecords is StubCatchRecordService)
@@ -76,7 +76,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
             isUITesting: false,
-            configuration: { try APIConfiguration(bundle: Self.configuredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
+            configuration: { try APIConfiguration(bundle: Self.configuredBundle(), service: .catchRecord, allowsInsecureHTTP: true) }
         )
 
         XCTAssertTrue(services.catchRecords is CatchRecordService)
@@ -90,12 +90,13 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
     }
 
     private static func configuredBundle() -> InfoDictionaryProviding {
-        FakeInfoDictionary(values: ["MMOCRAppConfig": ["CATCH_RECORD_API_BASE_URL": "https://example.invalid"]])
+        FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": "https://example.invalid"]])
     }
 
-    /// An `MMOCRAppConfig` with no `CATCH_RECORD_API_BASE_URL` entry at all — deterministically
-    /// fails `APIConfiguration(bundle:key:)` regardless of what the real `Bundle.main` (and any
-    /// developer's `Config/Local.xcconfig`) happens to contain, see the type doc comment.
+    /// An `MMOCRAppConfig` with no `BACKEND_BASE_URL` entry at all — deterministically fails
+    /// `APIConfiguration(bundle:service:allowsInsecureHTTP:)` regardless of what the real
+    /// `Bundle.main` (and any developer's `Config/Local.xcconfig`) happens to contain, see the
+    /// type doc comment.
     private static func unconfiguredBundle() -> InfoDictionaryProviding {
         FakeInfoDictionary(values: ["MMOCRAppConfig": [:]])
     }

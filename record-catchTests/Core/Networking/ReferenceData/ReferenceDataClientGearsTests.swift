@@ -39,7 +39,7 @@ final class ReferenceDataClientGearsTests: XCTestCase {
 
     private func makeConfiguration() throws -> APIConfiguration {
         try APIConfiguration(
-            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["API_BASE_URL": baseURL.absoluteString]]),
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": baseURL.absoluteString]]),
             allowsInsecureHTTP: true
         )
     }

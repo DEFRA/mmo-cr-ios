@@ -18,7 +18,7 @@ import Foundation
 /// `APIError.unauthorized` if `REFERENCE_DATA_API_TOKEN` isn't set and the backend requires it)
 /// rather than swallowing it, so a developer sees the real failure.
 nonisolated func verifyReferenceDataConnectivity() async throws -> String {
-    let configuration = try APIConfiguration()
+    let configuration = try APIConfiguration(service: .referenceData)
     let client = RemoteReferenceDataClient(
         httpClient: URLSessionHTTPClient(),
         configuration: configuration,

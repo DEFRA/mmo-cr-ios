@@ -10,13 +10,28 @@ import Foundation
 @testable import record_catch
 
 final class StubHTTPClient: HTTPPerforming, @unchecked Sendable {
-    /// The response (or error) to return from the next `send(_:)` call.
-    var result: Result<(Data, HTTPURLResponse), Error>
+    /// The response (or error) to return from the next `send(_:)` call. Access is serialised by
+    /// `lock` — `send(_:)` runs on whatever thread Swift Concurrency's cooperative pool schedules
+    /// it on, which is a different thread than the one that constructs the stub and reads
+    /// `receivedRequests` back, so unsynchronized access here would be a genuine (if narrow) data
+    /// race in the test double — not the production code under test. Mirrors the already-safe
+    /// `RoutingStubHTTPClient` pattern below.
+    private let lock = NSLock()
+    private var _result: Result<(Data, HTTPURLResponse), Error>
+    private var _receivedRequests: [URLRequest] = []
+
+    var result: Result<(Data, HTTPURLResponse), Error> {
+        get { lock.withLock { _result } }
+        set { lock.withLock { _result = newValue } }
+    }
+
     /// Captures every request passed to `send(_:)`, for assertions on headers/URL.
-    private(set) var receivedRequests: [URLRequest] = []
+    var receivedRequests: [URLRequest] {
+        lock.withLock { _receivedRequests }
+    }
 
     init(result: Result<(Data, HTTPURLResponse), Error>) {
-        self.result = result
+        self._result = result
     }
 
     /// Convenience for a successful JSON response.
@@ -36,8 +51,11 @@ final class StubHTTPClient: HTTPPerforming, @unchecked Sendable {
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        receivedRequests.append(request)
-        return try result.get()
+        let outcome = lock.withLock {
+            _receivedRequests.append(request)
+            return _result
+        }
+        return try outcome.get()
     }
 }
 

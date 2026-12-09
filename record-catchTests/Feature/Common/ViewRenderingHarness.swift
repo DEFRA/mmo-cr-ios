@@ -17,6 +17,12 @@ import SwiftUI
 enum ViewRenderingHarness {
     /// Hosts `view` in an offscreen key window and forces a layout pass, so SwiftUI evaluates its
     /// `body` (and any `.onAppear`/`.onChange` side effects) the same way a real screen would.
+    ///
+    /// Always tears the window back down before returning (resigns key, hides, and clears
+    /// `rootViewController`) so repeated calls across this suite's ~30 rendering-test call sites
+    /// don't accumulate live key windows — under CI resource pressure that accumulation is a
+    /// plausible source of intermittent, hard-to-reproduce failures in later tests, which the
+    /// project's testing standard calls out as something to actively guard against.
     static func render(_ view: some View) {
         let host = UIHostingController(rootView: view)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 900))
@@ -27,5 +33,9 @@ enum ViewRenderingHarness {
         host.view.layoutIfNeeded()
         // Let any `.onAppear`/`.task`-scheduled work (e.g. `ErrorSummary`'s focus-on-appear) run.
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        window.resignKey()
+        window.isHidden = true
+        window.rootViewController = nil
     }
 }

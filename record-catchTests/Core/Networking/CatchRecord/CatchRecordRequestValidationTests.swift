@@ -55,12 +55,12 @@ final class CatchRecordRequestValidationTests: XCTestCase {
     func test_validateIdempotencyKey_acceptsNilAndInRange() {
         XCTAssertNoThrow(try CatchRecordRequestValidation.validateIdempotencyKey(nil))
         XCTAssertNoThrow(try CatchRecordRequestValidation.validateIdempotencyKey("a"))
-        XCTAssertNoThrow(try CatchRecordRequestValidation.validateIdempotencyKey(String(repeating: "a", count: 256)))
+        XCTAssertNoThrow(try CatchRecordRequestValidation.validateIdempotencyKey(String(repeating: "a", count: 200)))
     }
 
     func test_validateIdempotencyKey_rejectsEmptyOrTooLong() {
         XCTAssertThrowsError(try CatchRecordRequestValidation.validateIdempotencyKey(""))
-        XCTAssertThrowsError(try CatchRecordRequestValidation.validateIdempotencyKey(String(repeating: "a", count: 257)))
+        XCTAssertThrowsError(try CatchRecordRequestValidation.validateIdempotencyKey(String(repeating: "a", count: 201)))
     }
 
     // MARK: Replacement payload size

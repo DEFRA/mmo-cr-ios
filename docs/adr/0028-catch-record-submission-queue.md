@@ -149,6 +149,58 @@ decode and resume unchanged.
 - **Native-app exception.** As with every feature in this app, built against the already-recorded
   native-iOS exception to DEFRA's mobile app standards (see copilot-instructions.md §2).
 
+## Addendum (2026-12) — safe retries against a real backend (dev)
+
+Connecting to the Catch Recording Service's real **dev** environment (ADR-0025 addendum) for the first
+time surfaced four bugs/gaps in the queue as originally built, all fixed in this addendum:
+
+1. **`submitNow`'s timeout did not actually bound the wait.** The original race used a
+   `withTaskGroup` whose "timeout wins" branch returned `nil`, which the `for await` loop
+   ignored — and a task group cannot finish until *every* child task completes, so the group implicitly
+   blocked until the send itself finished regardless. Fixed by tracking each record's in-flight attempt as
+   an **independent, unstructured** `Task` (keyed by `localID`, outside any task group) and racing
+   it against a timeout via a single-resume continuation (`raceAgainstTimeout(sendTask:timeout:)`) —
+   when the timeout wins, `submitNow` returns `.queued` immediately and the tracked task keeps
+   running to completion in the background, exactly as the original design intended.
+2. **No protection against sending the same record twice at once.** A reconnect-triggered
+   `flushPending()` and a user-triggered `submitNow` for the same record could previously race,
+   risking a duplicate `createDraft`. The per-`localID` tracked task above is now reused by both
+   entry points (`inFlightTask(for:)`) — a second caller joins the existing attempt instead of
+   starting a new one.
+3. **A server-side DRAFT could be left behind after a permanent failure.** Drafts are local-only by
+   design, so a Catch Recording Service DRAFT must exist only while a submission attempt is actually in
+   progress. `revertToDraftAfterPermanentFailure(localID:errorCode:)` now best-effort `abandonDraft`s
+   the server record (if one was created) and clears `serverID`/`serverVersion` locally
+   (`CatchRecordDraftStoring.clearServerProgress(localID:)`) whenever a submission attempt is reverted
+   to Draft — a failed abandon call is itself ignored (logged by the normal transport logging), since it
+   never changes the outcome the user sees. (Deleting a local, never-submitted draft outright —
+   `DraftActionViewModel.confirmDelete()` — is **not** covered by this addendum: that view model only
+   holds a `CatchRecordDraftStoring`, not the submission queue/service, so wiring an abandon call there
+   is deferred to a follow-up rather than threading the queue through view-model construction here.)
+4. **A retry of an already-known server record trusted a stale cached version.** If a submit's response
+   was lost in transit (but the backend actually applied it), or another process/device moved the
+   record's version between attempt cycles, the queue previously went straight to `replaceCatchRecord`
+   with whatever version it last recorded — risking a `409` that wrongly reverted an
+   **already-submitted** record back to Draft. Every retry of an existing server record (i.e. every
+   attempt where `ensureServerRecord` did **not** just create it) now first resolves the backend's
+   **live** state (`resolveLiveServerState`, the same retrieve-and-reconcile logic the `9`
+   conflict-retry path already used) before replacing: if the backend already shows `submitted`, the
+   record is marked submitted locally and nothing further is sent; otherwise the live version is used for
+   `replaceCatchRecord`, never a cached one.
+   - **Submit's idempotency key is now version-suffixed** (`"<storedKey>:v<version>"`): the backend
+     scopes idempotency per operation and rejects a key reused with a different `expectedVersion`
+     (`IDEMPOTENCY_CONFLICT`/`409`), so a legitimate retry against a newly-resolved live version needs
+     its own key. `createDraft` is unaffected — it still reuses the stored key as-is, since the backend
+     scopes draft creation as its own, separate operation.
+   - A `409` whose decoded error code is `IDEMPOTENCY_REQUEST_IN_PROGRESS` (the backend's "an
+     identical request is already being processed" response) is treated as **retryable** — left queued
+     for the next trigger — rather than consumed by the immediate conflict-retry-with-a-fresh-version
+     path or misclassified as a permanent failure.
+
+None of this changes the queue's public `CatchRecordSubmissionQueuing` contract or its documented
+retryable/permanent classification (g7` above) — it only fixes how faithfully the implementation lives
+up to that contract once a real network and backend are involved.
+
 ## Consequences
 
 - A catch record is **never lost**: "Accept and submit trip details" always persists and queues the

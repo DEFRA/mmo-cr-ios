@@ -92,8 +92,25 @@ stage (the `$()` split is required — `//` starts a comment in an xcconfig file
 above, and silently truncates the value to `api:` otherwise).
 
 See `docs/adr/0022-entra-external-id-native-authentication.md` for the full design, and
-`CR_APP_CFG_CATCH_RECORD_API_BASE_URL` (ADR-0025) for the companion Catch Recording Service base URL, which
-remains unset (and is not yet confirmed by the backend team).
+`CR_APP_CFG_CATCH_RECORD_API_BASE_URL` (ADR-0025) for the companion Catch Recording Service base URL — the
+**dev** stage's address is now confirmed (see below); Test/Prod are still pending.
+
+### Running against the CDP dev catch-record service
+
+The Catch Recording Service (ADR-0025/ADR-0028) is a separate backend from the reference-data API above,
+reachable under the same CDP dev gateway but a different path prefix:
+
+1. In `Config/Local.xcconfig`, set
+   `CR_APP_CFG_CATCH_RECORD_API_BASE_URL = https:/$()/mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-record-service`.
+   Leaving this key unset (or commented out) makes `CatchRecordServicesFactory` fall back to its `Failing*`
+   services (`APIError.invalidConfiguration`) — a safe, visible degradation, never a crash.
+2. `CR_APP_CFG_ENTRA_API_SCOPE` (already set in `Config/Local.xcconfig`) authorises calls to this service —
+   it is a **separate** Entra app registration from the sign-in client id.
+3. Build and run the Debug configuration as normal, then sign in. "Accept and submit trip details" queues
+   the record and attempts to send it immediately (and automatically retries on reconnect/foreground/Home —
+   see ADR-0028); a never-submitted draft is never sent to this (or any) service.
+4. The release pipeline's `dev` GitHub Environment must also carry this key as a `CR_APP_CFG_*` variable
+   (see `ci-cd.instructions.md`) for Dev/TestFlight builds to resolve the same address.
 
 ## Testing
 

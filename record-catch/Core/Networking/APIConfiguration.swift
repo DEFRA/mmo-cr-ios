@@ -77,7 +77,25 @@ nonisolated struct APIConfiguration: Sendable {
             throw APIError.invalidConfiguration
         }
 
-        self.baseURL = url
+        self.baseURL = Self.strippingTrailingSlash(from: url)
+    }
+
+    /// Strips any trailing `/` characters from `url`'s path (e.g. a pasted
+    /// `.../catch-record-service/` config value) so every route builder in this app — which always
+    /// appends its own leading-`/`-prefixed path segments onto `baseURL` (see
+    /// `CatchRecordEndpoint.swift`/`ReferenceDataEndpoint.swift`) — can never produce a doubled `//`
+    /// in an assembled request URL. A no-op for a base URL with no trailing slash, and falls back to
+    /// `url` unchanged in the (practically unreachable, since `url` is already known-valid at the
+    /// call site above) case `URLComponents` cannot re-assemble the stripped path.
+    private static func strippingTrailingSlash(from url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var path = components.path
+        guard path.hasSuffix("/") else { return url }
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        components.path = path
+        return components.url ?? url
     }
 
     /// Pure scheme check: `https` is always acceptable; plain `http` is only acceptable when

@@ -22,6 +22,7 @@ final class DraftAutosaverTests: XCTestCase {
         func markSending(localID: UUID) async throws {}
         func submissionProgress(localID: UUID) async throws -> CatchRecordSubmissionProgress? { nil }
         func recordServerProgress(localID: UUID, serverID: String, version: Int) async throws {}
+        func clearServerProgress(localID: UUID) async throws {}
         func markSubmissionSucceeded(localID: UUID, submittedVersion: Int?) async throws {}
         func markSubmissionFailed(localID: UUID, permanent: Bool, errorCode: String) async throws {}
         func pendingSubmissionLocalIDs() async throws -> [UUID] { [] }

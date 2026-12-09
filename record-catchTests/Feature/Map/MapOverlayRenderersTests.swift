@@ -60,7 +60,14 @@ final class MapOverlayRenderersTests: XCTestCase {
 
             expectation.fulfill()
         }
-        wait(for: [expectation], timeout: 1)
+        // `loadTile` completes synchronously, so this normally resolves instantly. The timeout is
+        // generous (rather than e.g. 1s) because the very first call in a test process pays for
+        // `tileImageData`'s one-off `UIGraphicsImageRenderer`/Core Graphics stack initialisation,
+        // which — under a heavily parallelised, resource-contended CI run — can occasionally take
+        // longer than a tight timeout allows. A hung/never-firing callback still fails the test;
+        // this only protects against slow-but-eventually-successful CI runs, matching this test's
+        // own documented resource-contention rationale above.
+        wait(for: [expectation], timeout: 10)
     }
 
     /// Dedicated coverage for the error-handling path itself: `BlankOfflineTileOverlay`'s

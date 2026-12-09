@@ -25,6 +25,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
     func test_make_whenBaseURLNotConfigured_returnsFailingServices() async {
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
+            isUITesting: false,
             configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
         )
 
@@ -47,6 +48,7 @@ final class CatchRecordServicesFactoryTests: XCTestCase {
         // itself resolves the shared session's token correctly once a base URL is configured.
         let services = CatchRecordServicesFactory.make(
             authenticator: { FakeAuthenticator() },
+            isUITesting: false,
             configuration: { try APIConfiguration(bundle: Self.unconfiguredBundle(), key: "CATCH_RECORD_API_BASE_URL") }
         )
 

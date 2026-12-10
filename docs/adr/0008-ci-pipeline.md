@@ -62,10 +62,16 @@ used from the runner (installed via Homebrew if not preinstalled).
 ### 5. SonarCloud (SonarQube Cloud) — wired now, inert until provisioned
 
 `sonar-project.properties` holds the org/project keys and points coverage at `sonar-coverage.xml`
-(generated from the Xcode `.xcresult` by `scripts/xccov-to-sonarqube-generic.sh`). The scan uses
+(generated from the Xcode `.xcresult` by `scripts/xccov_to_sonarqube.rb`). The scan uses
 `SonarSource/sonarqube-scan-action` and `sonar.qualitygate.wait=true` to fail CI on a failing gate.
 Because the DEFRA SonarCloud project and `SONAR_TOKEN` are **not yet created**, the scan step is guarded
 with `if: env.SONAR_TOKEN != ''` and is skipped (not failed) until the secret exists — so PRs stay green.
+
+The converter makes a single `xcrun xccov view --json` export per `.xcresult` and parses it in-process
+(`fastlane/test/xccov_to_sonarqube_test.rb` unit-tests the pure XML transform). The original shell-script
+converter (`scripts/xccov-to-sonarqube-generic.sh`, removed) instead shelled out to `xcrun xccov view
+--file <name>` once per source file — several hundred separate process launches, slow enough on
+GitHub-hosted runners to make the `build-test` job exceed its timeout and get cancelled.
 
 ### 6. Xcode selection — inline script, not a third-party action
 

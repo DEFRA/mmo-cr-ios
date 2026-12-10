@@ -6,7 +6,10 @@
 // "Inject app config (Debug)" build phase) name any schema key you have not set locally.
 //
 // "//" starts a comment in xcconfig files, so URLs are written with "$()" splitting the slashes.
-CR_APP_CFG_API_BASE_URL = http:/$()/localhost:3002
+CR_APP_CFG_BACKEND_BASE_URL = http:/$()/localhost:3002
+// The app appends each service's own fixed path suffix in code (ADR-0030): requests go to
+// {BACKEND_BASE_URL}/reference-data-service/... and {BACKEND_BASE_URL}/catch-record-service/...
+// If your local backend doesn't mount those prefixes, point this at a dev gateway/proxy that does.
 
 // Entra External ID (ADR-0022 §6) — DEFRA MMO External ID **dev** tenant values (from the
 // entra-id-poc sibling repo). Non-secret (a client ID + tenant subdomain are not credentials), so
@@ -15,10 +18,9 @@ CR_APP_CFG_API_BASE_URL = http:/$()/localhost:3002
 CR_APP_CFG_ENTRA_CLIENT_ID = 54911235-9884-41b9-ba69-8b44ac8e1a1d
 CR_APP_CFG_ENTRA_TENANT_SUBDOMAIN = EXTIDMMOExternalTenantDev
 
-// Catch Recording Service (ADR-0025 addendum) — dev base URL confirmed; Test/Prod still pending.
-// Mirrors the reference-data gateway above but under the "/catch-record-service" path prefix.
-// Comment this line out to exercise the app's "not configured"/Failing* service fallback locally.
-CR_APP_CFG_CATCH_RECORD_API_BASE_URL = https:/$()/mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-record-service
+// Catch Recording Service (ADR-0025) — shares CR_APP_CFG_BACKEND_BASE_URL above (ADR-0030); there is
+// no separate key any more. If your local backend doesn't serve /catch-record-service, comment
+// CR_APP_CFG_BACKEND_BASE_URL out above to exercise the app's "not configured"/Failing* fallback.
 
 // Confirmed: the Catch Recording Service has its own, separate Entra app registration
 // (app ID 8bc065bf-046f-4d18-834a-753b325e5221, distinct from the sign-in client ID above),

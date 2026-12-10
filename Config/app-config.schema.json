@@ -2,12 +2,12 @@
   "plistKey": "MMOCRAppConfig",
   "variablePrefix": "CR_APP_CFG_",
   "keys": {
-    "API_BASE_URL": {
+    "BACKEND_BASE_URL": {
       "type": "url",
       "required": true,
       "log": true,
       "tracking": false,
-      "description": "Base URL of the catch recording backend API for this stage."
+      "description": "Shared host of the MMO backend for this stage (e.g. the CDP gateway address, or a local dev server). Carries no per-service path \u2014 the app appends each service's own fixed path suffix (\"reference-data-service\", \"catch-record-service\") in code (see ADR-0030). Renamed from API_BASE_URL/CATCH_RECORD_API_BASE_URL, which configured each service's full URL independently."
     },
     "ENTRA_CLIENT_ID": {
       "type": "string",
@@ -22,13 +22,6 @@
       "log": true,
       "tracking": false,
       "description": "Subdomain of the Microsoft Entra External ID (CIAM) tenant for this stage, e.g. \"contoso\" for contoso.ciamlogin.com (see ADR-0022). Required: false until real per-stage values are supplied — revisit then."
-    },
-    "CATCH_RECORD_API_BASE_URL": {
-      "type": "url",
-      "required": false,
-      "log": true,
-      "tracking": false,
-      "description": "Base URL of the Catch Recording Service (catch-record lifecycle + vessel favourites API, see ADR-0025) for this stage. Required: false until the backend team confirms a real per-stage address — revisit then. Deliberately a separate key from API_BASE_URL (the reference-data service's own address)."
     },
     "ENTRA_API_SCOPE": {
       "type": "string",

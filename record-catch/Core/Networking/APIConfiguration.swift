@@ -2,8 +2,9 @@
 //  APIConfiguration.swift
 //  record-catch
 //
-//  Build-time API base URL resolution (ADR-0020 §2): reads Info.plist MMOCRAppConfig.API_BASE_URL,
-//  written by the Debug build phase locally and by the release pipeline for shipped builds.
+//  Build-time API base URL resolution (ADR-0020 §2, consolidated by ADR-0030): reads Info.plist
+//  MMOCRAppConfig.BACKEND_BASE_URL, written by the Debug build phase locally and by the release
+//  pipeline for shipped builds — then appends the calling service's own fixed path suffix.
 //
 
 import Foundation
@@ -17,58 +18,83 @@ nonisolated protocol InfoDictionaryProviding: Sendable {
 
 extension Bundle: InfoDictionaryProviding {}
 
-/// Resolves and validates the app's reference-data API base URL from `Bundle.main`'s Info.plist
-/// using the `MMOCRAppConfig` dictionary defined in ADR-0020 §2.
+/// Resolves and validates the app's backend API base URL from `Bundle.main`'s Info.plist using the
+/// `MMOCRAppConfig` dictionary defined in ADR-0020 §2.
+///
+/// The reference-data API and the Catch Recording Service (ADR-0025) are two separate backends
+/// hosted behind the **same** gateway host, each under its own fixed path prefix. Rather than
+/// configuring each service's full URL independently (two near-identical `CR_APP_CFG_*` values per
+/// stage), the app configures **one** shared host (`BACKEND_BASE_URL`) and appends each service's
+/// own path suffix in code — see `BackendService` and ADR-0030.
 nonisolated struct APIConfiguration: Sendable {
     let baseURL: URL
 
     private static let configKey = "MMOCRAppConfig"
-    /// Default `MMOCRAppConfig` key — the reference-data service's own base URL. The catch-record
-    /// connector (`CatchRecordServicesFactory`, ADR-0025) resolves a *different* key,
-    /// `CATCH_RECORD_API_BASE_URL`, via `init(bundle:key:allowsInsecureHTTP:)` below, since the two
-    /// services are not (necessarily) hosted at the same address.
-    private static let baseURLKey = "API_BASE_URL"
+    /// The single `MMOCRAppConfig` key every backend service's base URL is resolved from (ADR-0030).
+    /// Replaces the former `API_BASE_URL`/`CATCH_RECORD_API_BASE_URL` pair.
+    private static let backendBaseURLKey = "BACKEND_BASE_URL"
 
-    /// - Parameter bundle: Defaults to `Bundle.main`; overridable in tests via any
-    ///   `InfoDictionaryProviding`.
-    /// - Throws: `APIError.invalidConfiguration` if `MMOCRAppConfig.API_BASE_URL` is missing, blank,
-    ///   unparseable, or not `https` outside `DEBUG` (defence-in-depth, ADR-0020 §2).
-    init(bundle: InfoDictionaryProviding = Bundle.main) throws {
-        try self.init(bundle: bundle, key: Self.baseURLKey)
+    /// A backend service hosted behind the shared `BACKEND_BASE_URL` gateway host, identified by
+    /// its own fixed path prefix (confirmed against the live CDP gateway — see ADR-0018's
+    /// "gateway path prefix" note and ADR-0025 §7).
+    enum BackendService: Sendable {
+        case referenceData
+        case catchRecord
+
+        var pathPrefix: String {
+            switch self {
+            case .referenceData: return "reference-data-service"
+            case .catchRecord: return "catch-record-service"
+            }
+        }
     }
 
-    /// Resolves a named `MMOCRAppConfig` key as a base URL — used by `CatchRecordServicesFactory`
-    /// to read `CATCH_RECORD_API_BASE_URL` (ADR-0025) with exactly the same validation
-    /// (non-blank, parseable, HTTPS outside DEBUG) as the default `API_BASE_URL` key above.
     /// - Parameters:
     ///   - bundle: Defaults to `Bundle.main`; overridable in tests via any `InfoDictionaryProviding`.
-    ///   - key: The `MMOCRAppConfig` dictionary key to resolve (e.g. `"API_BASE_URL"` or
-    ///     `"CATCH_RECORD_API_BASE_URL"`).
-    /// - Throws: `APIError.invalidConfiguration` if the named key is missing, blank, unparseable,
-    ///   or not `https` outside `DEBUG`.
-    init(bundle: InfoDictionaryProviding = Bundle.main, key: String) throws {
+    ///   - service: Which backend's fixed path prefix to append to the resolved `BACKEND_BASE_URL`.
+    /// - Throws: `APIError.invalidConfiguration` if `MMOCRAppConfig.BACKEND_BASE_URL` is missing,
+    ///   blank, unparseable, or not `https` outside `DEBUG` (defence-in-depth, ADR-0020 §2).
+    init(bundle: InfoDictionaryProviding = Bundle.main, service: BackendService) throws {
         #if DEBUG
         let allowsInsecureHTTP = true
         #else
         let allowsInsecureHTTP = false
         #endif
-        try self.init(bundle: bundle, key: key, allowsInsecureHTTP: allowsInsecureHTTP)
+        try self.init(bundle: bundle, service: service, allowsInsecureHTTP: allowsInsecureHTTP)
     }
 
-    /// Designated initialiser taking the insecure-HTTP allowance explicitly, so the
-    /// Release-configuration rejection path is unit-testable without needing an actual non-DEBUG
-    /// build (the public initialisers above always resolve this from `#if DEBUG`).
+    /// As above, with the insecure-HTTP allowance supplied explicitly so the Release-configuration
+    /// rejection path is unit-testable without needing an actual non-DEBUG build.
+    init(bundle: InfoDictionaryProviding, service: BackendService, allowsInsecureHTTP: Bool) throws {
+        let resolved = try Self.resolveBaseURL(bundle: bundle, allowsInsecureHTTP: allowsInsecureHTTP)
+        self.baseURL = Self.appendingPathPrefix(service.pathPrefix, to: resolved)
+    }
+
+    /// Resolves the shared `BACKEND_BASE_URL` with **no** service path suffix appended — used where
+    /// a caller supplies/compares a complete base URL directly (e.g. unit tests exercising a
+    /// service's own request-building logic against an arbitrary configured host).
+    /// - Parameter bundle: Defaults to `Bundle.main`; overridable in tests.
+    /// - Throws: As above.
+    init(bundle: InfoDictionaryProviding = Bundle.main) throws {
+        #if DEBUG
+        let allowsInsecureHTTP = true
+        #else
+        let allowsInsecureHTTP = false
+        #endif
+        try self.init(bundle: bundle, allowsInsecureHTTP: allowsInsecureHTTP)
+    }
+
+    /// Designated initialiser taking the insecure-HTTP allowance explicitly, with no service path
+    /// suffix appended — see `init(bundle:)` above.
     init(bundle: InfoDictionaryProviding, allowsInsecureHTTP: Bool) throws {
-        try self.init(bundle: bundle, key: Self.baseURLKey, allowsInsecureHTTP: allowsInsecureHTTP)
+        self.baseURL = try Self.resolveBaseURL(bundle: bundle, allowsInsecureHTTP: allowsInsecureHTTP)
     }
 
-    /// Fully-explicit designated initialiser: both the `MMOCRAppConfig` key to resolve and the
-    /// insecure-HTTP allowance are caller-supplied, so every other initialiser above is a thin
-    /// convenience wrapper over this one.
-    init(bundle: InfoDictionaryProviding, key: String, allowsInsecureHTTP: Bool) throws {
+    /// Shared `BACKEND_BASE_URL` resolution/validation, used by every initialiser above.
+    private static func resolveBaseURL(bundle: InfoDictionaryProviding, allowsInsecureHTTP: Bool) throws -> URL {
         guard
             let config = bundle.object(forInfoDictionaryKey: Self.configKey) as? [String: Any],
-            let rawValue = config[key] as? String,
+            let rawValue = config[Self.backendBaseURLKey] as? String,
             !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             let url = URL(string: rawValue),
             let scheme = url.scheme,
@@ -76,8 +102,7 @@ nonisolated struct APIConfiguration: Sendable {
         else {
             throw APIError.invalidConfiguration
         }
-
-        self.baseURL = Self.strippingTrailingSlash(from: url)
+        return Self.strippingTrailingSlash(from: url)
     }
 
     /// Strips any trailing `/` characters from `url`'s path (e.g. a pasted
@@ -96,6 +121,15 @@ nonisolated struct APIConfiguration: Sendable {
         }
         components.path = path
         return components.url ?? url
+    }
+
+    /// Appends a fixed path prefix to an already-resolved base URL, mirroring
+    /// `makeReferenceDataURL`/`makeCatchRecordURL`'s own path-appending convention
+    /// (`URLComponents`, never string concatenation) so behaviour matches exactly.
+    private static func appendingPathPrefix(_ prefix: String, to baseURL: URL) -> URL {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)
+        components?.path += "/\(prefix)"
+        return components?.url ?? baseURL
     }
 
     /// Pure scheme check: `https` is always acceptable; plain `http` is only acceptable when

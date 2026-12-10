@@ -349,17 +349,28 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     // MARK: Factory
 
     /// Covers `ReferenceDataSyncCoordinator.make(store:connectivityMonitor:)` (see ADR-0020 §2's
-    /// "misconfigured Info.plist" gap): the test bundle's `Info.plist` has no `MMOCRAppConfig`
-    /// entry, so `APIConfiguration()` always throws here, exercising the `FailingReferenceDataClient`
-    /// fallback branch — the one this factory exists to provide a safe degradation for. The
-    /// resulting coordinator must still be fully usable (idle status, reflects the injected
-    /// connectivity monitor) rather than crashing app launch.
+    /// "misconfigured Info.plist" gap): an explicit, empty `InfoDictionaryProviding` double (see
+    /// `unconfiguredConfiguration()`) is injected via the `configuration` seam so
+    /// `APIConfiguration(service:)` deterministically throws here, exercising the
+    /// `FailingReferenceDataClient` fallback branch — the one this factory exists to provide a
+    /// safe degradation for. The resulting coordinator must still be fully usable (idle status,
+    /// reflects the injected connectivity monitor) rather than crashing app launch.
+    ///
+    /// Deliberately does NOT rely on `Bundle.main` (the default `configuration` argument) having
+    /// no `BACKEND_BASE_URL` entry: a developer's git-ignored `Config/Local.xcconfig` may
+    /// legitimately set `CR_APP_CFG_BACKEND_BASE_URL` for manual testing against a real backend,
+    /// which bakes a real value into the test bundle's `Info.plist` and would otherwise make this
+    /// test flake between machines/configurations (see `testing.instructions.md` — no implicit
+    /// ambient state, inject dependencies via protocols — and
+    /// `CatchRecordServicesFactoryTests`'s identical rationale).
     @MainActor
     func test_make_whenAPIConfigurationThrows_returnsAUsableCoordinator_backedByFailingClient() throws {
         let store = try makeStore()
         let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
 
-        let sut = ReferenceDataSyncCoordinator.make(store: store, connectivityMonitor: monitor)
+        let sut = ReferenceDataSyncCoordinator.make(
+            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration
+        )
 
         XCTAssertEqual(sut.status, .idle)
         XCTAssertTrue(sut.isDeviceOnline)
@@ -374,5 +385,44 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         monitor.isOnline = false
 
         XCTAssertFalse(sut.isDeviceOnline)
+    }
+
+    // MARK: Factory logging (DEFRA "must log errors" requirement — security.instructions.md)
+    //
+    // Mirrors `CatchRecordServicesFactoryTests`'s own "not configured" logging test — without this,
+    // a missing/invalid `BACKEND_BASE_URL` looks indistinguishable from the device simply being
+    // offline.
+
+    @MainActor
+    func test_make_whenAPIConfigurationThrows_logsDiagnostic() throws {
+        let store = try makeStore()
+        let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
+        let logSink = RecordingNetworkLogSink()
+
+        _ = ReferenceDataSyncCoordinator.make(
+            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration, logSink: logSink
+        )
+
+        XCTAssertEqual(logSink.messages.count, 1)
+        XCTAssertTrue(logSink.messages[0].contains("not configured"))
+        XCTAssertTrue(logSink.messages[0].contains("BACKEND_BASE_URL"))
+    }
+
+    private struct FakeInfoDictionary: InfoDictionaryProviding {
+        let values: [String: Any]
+        func object(forInfoDictionaryKey key: String) -> Any? { values[key] }
+    }
+
+    /// An `MMOCRAppConfig` with no `BACKEND_BASE_URL` entry at all — deterministically fails
+    /// `APIConfiguration(bundle:service:allowsInsecureHTTP:)` regardless of what the real
+    /// `Bundle.main` (and any developer's `Config/Local.xcconfig`) happens to contain — see
+    /// `test_make_whenAPIConfigurationThrows_returnsAUsableCoordinator_backedByFailingClient`'s doc
+    /// comment (mirrors `CatchRecordServicesFactoryTests.unconfiguredBundle()`).
+    private static func unconfiguredConfiguration() throws -> APIConfiguration {
+        try APIConfiguration(
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": [:]]),
+            service: .referenceData,
+            allowsInsecureHTTP: true
+        )
     }
 }

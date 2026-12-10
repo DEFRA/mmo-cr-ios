@@ -191,9 +191,13 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
     private func makeSUT(
         service: SpyCatchRecordService = SpyCatchRecordService(),
         draftStore: CatchRecordDraftStoring = InMemoryCatchRecordDraftStore(),
-        isOnline: @escaping () -> Bool = { true }
+        isOnline: @escaping () -> Bool = { true },
+        logSink: NetworkLogSink = RecordingNetworkLogSink()
     ) -> CatchRecordSubmissionCoordinator {
-        CatchRecordSubmissionCoordinator(service: service, draftStore: draftStore, vesselProvider: StubVesselProvider(), isOnline: isOnline)
+        CatchRecordSubmissionCoordinator(
+            service: service, draftStore: draftStore, vesselProvider: StubVesselProvider(),
+            isOnline: isOnline, logSink: logSink
+        )
     }
 
     // MARK: - Happy path
@@ -354,7 +358,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
     /// Regression test for the bug where submitting always showed "Could not submit your catch
     /// record. Check your connection and try again" regardless of actual connectivity: whenever
-    /// `CATCH_RECORD_API_BASE_URL` is not yet configured for a stage/build,
+    /// `BACKEND_BASE_URL` is not yet configured for a stage/build,
     /// `CatchRecordServicesFactory` substitutes `FailingCatchRecordService`, which throws
     /// `APIError.invalidConfiguration` from every call — a deployment/environment problem the user
     /// cannot fix, and nothing to do with their device's connectivity. This must be queued and
@@ -794,6 +798,116 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         let pendingIDs = try await draftStore.pendingSubmissionLocalIDs()
         XCTAssertEqual(pendingIDs, [draft.localID])
     }
+
+    // MARK: - Logging (DEFRA "must log errors" requirement — security.instructions.md)
+    //
+    // Every failure path in `attemptSubmission` must log a non-sensitive, machine-readable
+    // diagnostic via `logSink` — the only way to tell a misconfigured/unreachable backend apart
+    // from the device being genuinely offline (both resolve to `.queued`). These mirror the
+    // outcome-level tests above one-for-one, asserting the logged `errorCode`/`retry` pair instead
+    // of (or alongside) the returned `CatchRecordSubmissionOutcome`.
+
+    func test_submitNow_whenNoLocalDraftExists_logsErrorCode_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let sut = makeSUT(draftStore: InMemoryCatchRecordDraftStore(), logSink: logSink)
+
+        _ = await sut.submitNow(localID: UUID(), timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=missing_local_draft retry=false"])
+    }
+
+    func test_submitNow_whenMappingFails_logsTheMappingErrorCode_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let sut = makeSUT(draftStore: InMemoryCatchRecordDraftStore(), logSink: logSink)
+        let draft = makeDraft(vessel: nil) // missing vessel -> CatchRecordMappingError.missingVessel
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages.count, 1)
+        XCTAssertTrue(logSink.messages[0].hasSuffix("retry=false"))
+        XCTAssertFalse(logSink.messages[0].contains("missingVessel"), "the log must never carry the draft's own content")
+    }
+
+    /// Mirrors `test_submitNow_whenServiceIsNotConfigured_returnsQueued_neverFailedPermanently`:
+    /// a misconfigured backend is logged with `retry=true` (queued, never failed permanently) and
+    /// a stable, non-sensitive error code — never the draft's content or the local record id.
+    func test_submitNow_whenServiceIsNotConfigured_logsErrorCode_withRetryTrue() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.invalidConfiguration)
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=catch_record_service_not_configured retry=true"])
+    }
+
+    /// Mirrors `test_submitNow_whenServiceThrowsUnauthorized_returnsQueued_neverFailedPermanently`:
+    /// an expired/not-yet-ready session is logged with `retry=true`, exactly like "genuinely
+    /// offline" and the not-configured case above.
+    func test_submitNow_whenServiceThrowsUnauthorized_logsErrorCode_withRetryTrue() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.response(status: 401, details: nil))
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_unauthorized retry=true"])
+    }
+
+    /// Mirrors `test_submitNow_whenServiceThrowsANonRetryableAPIError_returnsFailedPermanently`: a
+    /// genuinely non-retryable API error is logged with `retry=false`.
+    func test_submitNow_whenServiceThrowsANonRetryableAPIError_logsErrorCode_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.invalidRequest(reason: "bad input"))
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=unknown_api_error retry=false"])
+    }
+
+    /// Mirrors `test_submitNow_whenServiceThrowsANonAPIError_returnsFailedPermanently`: a totally
+    /// unexpected (non-`APIError`) failure still logs a stable fallback code, never silently.
+    func test_submitNow_whenServiceThrowsANonAPIError_logsFallbackErrorCode_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .failure(UnexpectedError())
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_unknown_error retry=false"])
+    }
+
+    /// The happy path must never log a failure diagnostic.
+    func test_submitNow_whenSubmissionSucceeds_logsNothing() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse(version: 2))
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertTrue(logSink.messages.isEmpty)
+    }
 }
 
 /// Deterministic async gate used by `CatchRecordSubmissionCoordinatorTests` to simulate a
@@ -846,6 +960,7 @@ private final class AsyncGate: @unchecked Sendable {
         continuationToResume?.resume()
     }
 }
+
 
 // MARK: - CatchRecordSubmissionQueuing doubles
 

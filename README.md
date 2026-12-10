@@ -118,6 +118,20 @@ reachable under the same CDP dev gateway but a different path prefix:
 - UI tests: `record-catchUITests` (XCUITest)
 - Run via Xcode, `xcodebuild test`, or `fastlane test` (see `fastlane/README.md`)
 
+## Localisation
+
+String Catalog: `record-catch/Resources/Localizable.xcstrings` (English source, Welsh `cy`).
+
+To export it for translators/reviewers as a 4-column CSV (`Key, Context, English, Welsh`):
+
+```bash
+python3 scripts/export_strings_csv.py
+```
+
+This writes `build/localisation/strings-export.csv` (UTF-8 with BOM, so Welsh diacritics such as
+ŵ/ŷ display correctly in Excel). The `build/` directory is git-ignored — the export is not
+committed. Pass `--catalog` / `--output` to override the input or output path.
+
 ## Architecture decision records
 
 See `docs/adr/` for the full history of architecture decisions, including:

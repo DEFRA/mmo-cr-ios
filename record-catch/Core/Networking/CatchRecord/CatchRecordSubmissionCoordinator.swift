@@ -277,7 +277,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
             return try await submitAgainstServerRecord(localID: localID, progress: progress, payload: payload, replacement: replacement)
         } catch let apiError as APIError {
             // Root-cause fix: a misconfigured/unreachable Catch Recording Service
-            // (`APIError.invalidConfiguration` — e.g. `CATCH_RECORD_API_BASE_URL` not yet set for
+            // (`APIError.invalidConfiguration` — e.g. `BACKEND_BASE_URL` not yet set for
             // this stage/build, see `CatchRecordServicesFactory`'s `FailingCatchRecordService`
             // fallback) is an environment/deployment problem, never something the user caused or
             // can fix on this screen. `APIError.isRetryable` correctly reports it as `false` for

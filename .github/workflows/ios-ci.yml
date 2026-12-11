@@ -76,6 +76,21 @@ jobs:
       - name: Build (Fastlane)
         run: bundle exec fastlane build
 
+      # TEMP (workflow testing): unsigned device Release compile to surface the error the release `compile` hides.
+      - name: TEMP Release compile diagnostic
+        run: |
+          set +e
+          xcodebuild build -project record-catch.xcodeproj -scheme record-catch -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedDataRelease \
+            CODE_SIGNING_ALLOWED=NO PRODUCT_BUNDLE_IDENTIFIER=mmo.catchrecordingtest.ios \
+            INFOPLIST_KEY_CFBundleDisplayName="CR Test" > release-build.log 2>&1
+          status=$?
+          grep -nE "error:|: error|fatal|Stack dump|Segmentation|BUILD (SUCCEEDED|FAILED)" release-build.log | head -60
+          if [ $status -ne 0 ]; then
+            grep -nE "error:" -B3 -A12 release-build.log | head -200
+          fi
+          exit $status
+
       # TEMP (workflow testing): unit tests, coverage and SonarCloud disabled — restore before merging.
       # - name: Run unit tests with coverage (Fastlane)
       #   run: bundle exec fastlane test

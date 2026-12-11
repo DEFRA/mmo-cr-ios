@@ -29,7 +29,8 @@ working framework: plan → get approval → implement → validate.
      promotion re-packages the same archive (no recompile).
    - **Bundle-ID / versioning (frozen):** three identities — `mmo.catchrecordingdev.ios` /
      `mmo.catchrecordingtest.ios` / `mmo.catchrecording.ios` — as three App Store Connect apps; versions
-     from `Config/Base.xcconfig` + tag, `N.1` for external promotions, per-app namespaces.
+     from `version.properties` + tag, TestFlight builds `N.R.0` (internal) / `N.R.1` (external) with config
+     revision R (ADR-0031), per-app namespaces.
    - **Signing strategy:** Fastlane Match (recommended) vs manual `.p12` + profile vs Xcode Cloud managed
      signing (only if exportable keys are prohibited).
 3. **Plan and get approval** before creating files (Standard/Complex work).
@@ -42,7 +43,7 @@ This is a single-app iOS repo (app sources under `record-catch/`, tests under `r
 .github/
   workflows/
     ios-ci.yml         # PR + main: SwiftLint, build, test+coverage, SonarCloud
-    ios-release.yml    # manual dispatch on a release tag (dev/test/prod inputs): compile per app once → internal TestFlight → promote N.1 → App Store
+    ios-release.yml    # manual dispatch on a release tag (dev/test/prod inputs): compile per app once → internal N.R.0 → promote N.R.1 → App Store
     codeql.yml         # SEPARATE CodeQL advanced-setup SAST workflow (Swift)
   dependabot.yml       # SEPARATE Dependabot config (github-actions, swift/SPM, bundler)
 fastlane/
@@ -80,17 +81,22 @@ source of truth; wire it as a required check on `main`.
 ### 4. Release workflow
 - **`ios-release.yml`** — manual `workflow_dispatch` only, run on a `v*` release tag with boolean `dev`/`test`/`prod`
   inputs (all ticked by default; no version inputs; the tag must match the code). One run, in order:
-  - `validate` (ubuntu): tag check, list of apps to compile. `compile` (matrix, `release-build`, no gate): Fastlane
-    `compile` per selected app — identity by build-setting overrides, signed, Mach-O UUID recorded, encrypted artifact.
-  - `dev` (`dev`, no gate) uploads `N` and assigns it to Dev's internal and external groups (Dev backend).
+  - `validate` (ubuntu, `actions: read`): tag check, config revision R (`resolve-config-revision.sh`, optional
+    `config_revision` input), list of apps to compile. `compile` (matrix, `release-build`, no gate): Fastlane
+    `compile` per selected app — identity by build-setting overrides, version checked against `version.properties`,
+    signed, Mach-O UUID recorded, encrypted artifact; on *Re-run all jobs* it reuses the run's archive instead.
+  - `dev` (`dev`, no gate) uploads `N.R.0` and assigns it to Dev's internal and external groups (Dev backend).
   - `test` (`test`, A) → `perf-test` (`perf-test`, B).
   - `ext-test` (`ext-test`, C) → `pre-prod` (`pre-prod`, D) → `production` (`production`, E).
   - An unticked app's jobs are skipped without blocking later stages; a failed or rejected stage stops the rest.
-- Internal jobs write their Environment's `CR_APP_CFG_*` config and build `N` into the compiled archive, upload to
-  **internal** TestFlight and re-encrypt that archive for promotion.
+- Internal jobs write their Environment's `CR_APP_CFG_*` config and build `N.R.0` into the compiled archive, upload to
+  **internal** TestFlight and re-encrypt that archive for promotion (artifact `overwrite: true` for re-runs).
 - Promotion jobs download that archive **from the same run**, replace `MMOCRAppConfig` with their Environment's
-  config, set build `N.1`, re-sign, prove it (UUID match, `codesign` verify, internal host absent), upload and assign
-  to **external** groups. `production` submits the **same `N.1` upload**.
+  config, set build `N.R.1`, re-sign, prove it (UUID match, `codesign` verify, internal host absent), upload and assign
+  to **external** groups. `production` submits the **same `N.R.1` upload**.
+- A build already in TestFlight is never re-uploaded: the stage skips with a ⚠️ run warning (configuration not
+  applied). New configuration = a **new run on the same tag** (next R). Prod stages stop if the marketing version is
+  already submitted or published (ADR-0031).
 - No separate promotion workflow: a run is cancelled after 35 days including approval waits (30 per approval), and
   these limits are accepted.
 - Never cancel an in-flight release (`concurrency` with `cancel-in-progress: false`).
@@ -104,10 +110,12 @@ source of truth; wire it as a required check on `main`.
     with `export_method: "app-store"` and the environment's configuration/bundle ID, marketing version +
     build number passed as `xcargs` (so the tagged commit is built unchanged), then
     `upload_to_testflight(distribute_external: false)` to that app's **internal** group.
-  - `build app:` — compile once for `dev`/`test`/`prod`, upload `N` to internal TestFlight, keep the archive.
-  - `promote app: release_tag:` — re-package the kept archive with the external URL and `N.1`, prove
+  - `compile app:` — compile once for `dev`/`test`/`prod` and keep the signed archive (no config, no upload).
+  - `upload_internal app: stage:` — package the archive with the stage config as `N.R.0` and upload to internal
+    TestFlight.
+  - `promote_external app: stage:` — re-package the kept archive with the external config and `N.R.1`, prove
     identical compiled code, upload and assign to external groups (no recompile).
-  - `submit_appstore` — submit the **Prod** app's `N.1` upload for review with **phased release** on.
+  - `submit_app_store app:prod` — submit the **Prod** app's `N.R.1` upload for review with **phased release** on.
     Uploading, submitting for review and releasing are separate actions.
 - **Signing:** implement whichever the ADR selected (Match → manual `.p12` → Xcode Cloud managed signing).
   If Match, add a `Matchfile` and use a read-only, encrypted cert repo covering the **three** bundle IDs, with

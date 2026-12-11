@@ -3,10 +3,10 @@ set -euo pipefail
 # shellcheck source=lib/project-version.sh
 source "$(dirname "$0")/lib/project-version.sh"
 
-read -r MARKETING_VERSION PROJECT_BUILD <<< "$(read_project_version "$PBXPROJ")"
+read -r MARKETING_VERSION PROJECT_BUILD <<< "$(read_project_version "$VERSION_FILE")"
 
 if [[ -z "${MARKETING_VERSION}" || -z "${PROJECT_BUILD}" ]]; then
-  echo "::error::Could not read MARKETING_VERSION or CURRENT_PROJECT_VERSION from project.pbxproj" >&2
+  echo "::error::Could not read MARKETING_VERSION or CURRENT_PROJECT_VERSION from ${VERSION_FILE}" >&2
   exit 1
 fi
 
@@ -20,7 +20,7 @@ if [[ -n "${REMOTE_REFS}" ]]; then
     echo "Tag '${TAG_NAME}' already points at this commit; nothing to do."
     exit 0
   fi
-  echo "::error::Tag '${TAG_NAME}' already exists on another commit (${TAGGED_COMMIT}). Increment CURRENT_PROJECT_VERSION in project.pbxproj before merging to main." >&2
+  echo "::error::Tag '${TAG_NAME}' already exists on another commit (${TAGGED_COMMIT}). Increment CURRENT_PROJECT_VERSION in ${VERSION_FILE} before merging to main." >&2
   exit 1
 fi
 

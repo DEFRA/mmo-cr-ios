@@ -1,5 +1,5 @@
 name: iOS Release
-run-name: iOS Release ${{ github.ref_name }} (dev ${{ inputs.dev }}, test ${{ inputs.test }}, prod ${{ inputs.prod }})
+run-name: iOS Release ${{ github.ref_name }} (dev ${{ inputs.dev }}, test ${{ inputs.test }}, prod ${{ inputs.prod }}, config revision ${{ inputs.config_revision || 'auto' }})
 
 on:
   # Single entry point: Actions → iOS Release → Run workflow, with "Use workflow from" set to a v* release tag.
@@ -17,6 +17,11 @@ on:
         description: "Release the Prod app (ext-test, pre-prod, production)"
         type: boolean
         default: true
+      config_revision:
+        description: "Config revision R (0-99). Leave empty for automatic: the number of earlier release runs on this tag"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -31,14 +36,27 @@ jobs:
     name: Validate release tag and stages
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # actions: read lets the config revision count earlier release runs on this tag.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       apps: ${{ steps.apps.outputs.apps }}
+      config_revision: ${{ steps.revision.outputs.config_revision }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Validate the release tag matches the code
         run: bash .github/workflows/scripts/validate-release-tag.sh
+
+      # Same R on every attempt of this run; a new run on the tag gets the next R (ADR-0031).
+      - name: Resolve the config revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG_REVISION_OVERRIDE: ${{ inputs.config_revision }}
+        run: bash .github/workflows/scripts/resolve-config-revision.sh
 
       - name: List the apps to compile
         id: apps
@@ -68,22 +86,35 @@ jobs:
         app: ${{ fromJSON(needs.validate.outputs.apps) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 
+      # Re-run all jobs: reuse this run's archive so stages that already shipped keep the same binary (ADR-0031).
+      - name: Reuse the archive from an earlier attempt
+        id: reuse
+        if: ${{ github.run_attempt > 1 }}
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-archive-${{ matrix.app }}
+          path: build
+
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        if: ${{ steps.reuse.outcome != 'success' }}
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Set up Fastlane Match SSH deploy key
+        if: ${{ steps.reuse.outcome != 'success' }}
         env:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
       - name: Compile and sign the archive
+        if: ${{ steps.reuse.outcome != 'success' }}
         env:
           APP: ${{ matrix.app }}
           # MATCH_GIT_PRIVATE_KEY is exported by the deploy-key step above.
@@ -92,12 +123,14 @@ jobs:
         run: bundle exec fastlane compile "app:$APP"
 
       - name: Encrypt the compiled archive
+        if: ${{ steps.reuse.outcome != 'success' }}
         env:
           ARCHIVE_ENCRYPTION_KEY: ${{ secrets.ARCHIVE_ENCRYPTION_KEY }}
         run: bash .github/workflows/scripts/release-archive.sh encrypt
 
       - name: Keep the encrypted archive for the release stages
-        uses: actions/upload-artifact@v7.0.1
+        if: ${{ steps.reuse.outcome != 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-archive-${{ matrix.app }}
           path: build/release-archive.tar.gz.enc
@@ -111,23 +144,23 @@ jobs:
 
   dev:
     name: Release dev (Dev app, internal and external TestFlight)
-    needs: compile
+    needs: [validate, compile]
     if: ${{ inputs.dev }}
     runs-on: macos-26
     timeout-minutes: 45
     environment: dev
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Download the compiled archive
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-archive-dev
           path: build
@@ -142,8 +175,9 @@ jobs:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
-      - name: Package build N & upload to internal and external TestFlight
+      - name: Package build N.R.0 & upload to internal and external TestFlight
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           # Fastlane keeps only the CR_APP_CFG_* keys allow-listed in Config/app-config.schema.json
           CR_APP_CFG_VARS: ${{ toJSON(vars) }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -153,7 +187,7 @@ jobs:
           ASC_EXTERNAL_TESTING_GROUPS: ${{ secrets.ASC_EXTERNAL_TESTING_GROUPS }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bundle exec fastlane upload_internal app:dev
+        run: bundle exec fastlane upload_internal app:dev stage:dev
 
       - name: Clean up signing key and temporary keychain
         if: ${{ always() }}
@@ -162,23 +196,23 @@ jobs:
   # A skipped earlier stage never blocks a later one; a failed or rejected stage stops everything after it.
   test:
     name: Release test (Test app, internal TestFlight)
-    needs: [compile, dev]
+    needs: [validate, compile, dev]
     if: ${{ !cancelled() && inputs.test && needs.compile.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: macos-26
     timeout-minutes: 45
     environment: test
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Download the compiled archive
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-archive-test
           path: build
@@ -193,15 +227,16 @@ jobs:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
-      - name: Package build N & upload to internal TestFlight
+      - name: Package build N.R.0 & upload to internal TestFlight
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           CR_APP_CFG_VARS: ${{ toJSON(vars) }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bundle exec fastlane upload_internal app:test
+        run: bundle exec fastlane upload_internal app:test stage:test
 
       # The external stage's leak check needs the internal config this package now carries.
       - name: Encrypt the internal archive for promotion
@@ -210,11 +245,13 @@ jobs:
         run: bash .github/workflows/scripts/release-archive.sh encrypt
 
       - name: Keep the encrypted archive for promotion
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-archive-packaged-test
           path: build/release-archive.tar.gz.enc
           if-no-files-found: error
+          # A re-run of this job replaces the earlier attempt's packaged archive.
+          overwrite: true
           retention-days: 90
 
       - name: Clean up signing key and temporary keychain
@@ -222,24 +259,24 @@ jobs:
         run: bash .github/workflows/scripts/cleanup-signing-assets.sh
 
   perf-test:
-    name: Release perf-test (Test app, external TestFlight N.1)
-    needs: test
+    name: Release perf-test (Test app, external TestFlight N.R.1)
+    needs: [validate, test]
     if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 45
     environment: perf-test
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Download the internal archive
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-archive-packaged-test
           path: build
@@ -254,8 +291,9 @@ jobs:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
-      - name: Re-package as N.1 with the external config & upload to external TestFlight
+      - name: Re-package as N.R.1 with the external config & upload to external TestFlight
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           CR_APP_CFG_VARS: ${{ toJSON(vars) }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -263,7 +301,7 @@ jobs:
           ASC_EXTERNAL_TESTING_GROUPS: ${{ secrets.ASC_EXTERNAL_TESTING_GROUPS }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bundle exec fastlane promote_external app:test
+        run: bundle exec fastlane promote_external app:test stage:perf-test
 
       - name: Clean up signing key and temporary keychain
         if: ${{ always() }}
@@ -271,23 +309,23 @@ jobs:
 
   ext-test:
     name: Release ext-test (Prod app, internal TestFlight)
-    needs: [compile, dev, test, perf-test]
+    needs: [validate, compile, dev, test, perf-test]
     if: ${{ !cancelled() && inputs.prod && needs.compile.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: macos-26
     timeout-minutes: 45
     environment: ext-test
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Download the compiled archive
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-archive-prod
           path: build
@@ -302,15 +340,16 @@ jobs:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
-      - name: Package build N & upload to internal TestFlight
+      - name: Package build N.R.0 & upload to internal TestFlight
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           CR_APP_CFG_VARS: ${{ toJSON(vars) }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bundle exec fastlane upload_internal app:prod
+        run: bundle exec fastlane upload_internal app:prod stage:ext-test
 
       - name: Encrypt the internal archive for promotion
         env:
@@ -318,11 +357,13 @@ jobs:
         run: bash .github/workflows/scripts/release-archive.sh encrypt
 
       - name: Keep the encrypted archive for promotion
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-archive-packaged-ext-test
           path: build/release-archive.tar.gz.enc
           if-no-files-found: error
+          # A re-run of this job replaces the earlier attempt's packaged archive.
+          overwrite: true
           retention-days: 90
 
       - name: Clean up signing key and temporary keychain
@@ -330,24 +371,24 @@ jobs:
         run: bash .github/workflows/scripts/cleanup-signing-assets.sh
 
   pre-prod:
-    name: Release pre-prod (Prod app, external TestFlight N.1)
-    needs: ext-test
+    name: Release pre-prod (Prod app, external TestFlight N.R.1)
+    needs: [validate, ext-test]
     if: ${{ !cancelled() && needs.ext-test.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 45
     environment: pre-prod
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
       - name: Download the internal archive
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-archive-packaged-ext-test
           path: build
@@ -362,8 +403,9 @@ jobs:
           MATCH_DEPLOY_KEY: ${{ secrets.MATCH_DEPLOY_KEY }}
         run: bash .github/workflows/scripts/setup-match-ssh-key.sh
 
-      - name: Re-package as N.1 with the external config & upload to external TestFlight
+      - name: Re-package as N.R.1 with the external config & upload to external TestFlight
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           CR_APP_CFG_VARS: ${{ toJSON(vars) }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -371,7 +413,7 @@ jobs:
           ASC_EXTERNAL_TESTING_GROUPS: ${{ secrets.ASC_EXTERNAL_TESTING_GROUPS }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bundle exec fastlane promote_external app:prod
+        run: bundle exec fastlane promote_external app:prod stage:pre-prod
 
       - name: Clean up signing key and temporary keychain
         if: ${{ always() }}
@@ -379,24 +421,25 @@ jobs:
 
   # App Store Connect API calls only: no packaging or signing, so no macOS runner.
   production:
-    name: Promote production (Prod app, App Store N.1)
-    needs: pre-prod
+    name: Promote production (Prod app, App Store N.R.1)
+    needs: [validate, pre-prod]
     if: ${{ !cancelled() && needs.pre-prod.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
 
-      - name: Submit the same N.1 upload for App Review
+      - name: Submit the same N.R.1 upload for App Review
         env:
+          CONFIG_REVISION: ${{ needs.validate.outputs.config_revision }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}

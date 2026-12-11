@@ -3,10 +3,10 @@ set -euo pipefail
 # shellcheck source=lib/project-version.sh
 source "$(dirname "$0")/lib/project-version.sh"
 
-read -r PROJECT_VERSION PROJECT_BUILD <<< "$(read_project_version "$PBXPROJ")"
+read -r PROJECT_VERSION PROJECT_BUILD <<< "$(read_project_version "$VERSION_FILE")"
 
 if [[ -z "${PROJECT_VERSION}" || -z "${PROJECT_BUILD}" ]]; then
-  echo "::error::Could not read MARKETING_VERSION or CURRENT_PROJECT_VERSION from project.pbxproj" >&2
+  echo "::error::Could not read MARKETING_VERSION or CURRENT_PROJECT_VERSION from ${VERSION_FILE}" >&2
   exit 1
 fi
 

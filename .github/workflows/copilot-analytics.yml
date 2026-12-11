@@ -31,7 +31,7 @@ jobs:
       pull-requests: read
       # The dashboard authenticates ingest with this job's GitHub OIDC token.
       id-token: write
-    uses: DEFRA/mmo-cr-devops-common/.github/workflows/copilot-analytics.yml@main
+    uses: DEFRA/mmo-cr-devops-common/.github/workflows/copilot-analytics.yml@6574ad6dd1a0060480112f1a55723b631a976ab9 # main
     with:
       pr-number: ${{ inputs.pr_number || '' }}
       ingest-url: ${{ vars.COPILOT_ANALYTICS_INGEST_URL }}

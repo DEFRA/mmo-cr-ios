@@ -1,8 +1,9 @@
 module CrRelease
+  ROOT = File.expand_path("../../..", __dir__).freeze
   PROJECT = "record-catch.xcodeproj".freeze
   SCHEME = "record-catch".freeze
   SIMULATOR = "iPhone 17".freeze
-  RELEASE_DIR = File.expand_path("../../../build/release", __dir__).freeze
+  RELEASE_DIR = File.join(ROOT, "build", "release").freeze
   ARCHIVE_PATH = File.join(RELEASE_DIR, "record-catch.xcarchive").freeze
   UUIDS_PATH = File.join(RELEASE_DIR, "mach-o-uuids.json").freeze
 

@@ -70,6 +70,16 @@ class ProjectConfigTest < Minitest::Test
     end
   end
 
+  # ADR-0031: target-level values would override Config/Base.xcconfig and hide version.properties.
+  def test_app_version_comes_only_from_version_properties
+    assert_match(%r{^#include "\.\./version\.properties"$}, File.read(File.join(ROOT, "Config", "Base.xcconfig")))
+    app_target.build_configurations.each do |config|
+      %w[MARKETING_VERSION CURRENT_PROJECT_VERSION].each do |key|
+        refute config.build_settings.key?(key), "#{config.name} sets #{key}; edit version.properties instead"
+      end
+    end
+  end
+
   def test_local_xcconfig_is_git_ignored
     assert system("git", "-C", ROOT, "check-ignore", "-q", "Config/Local.xcconfig"), "Config/Local.xcconfig must be ignored"
   end

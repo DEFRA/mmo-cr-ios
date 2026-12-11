@@ -21,9 +21,6 @@ import Foundation
 nonisolated struct VesselOption: Identifiable, Hashable, Sendable, Codable {
     let id: String
     let name: String
-    /// Always populated: the API's own `namePln` when supplied, otherwise derived from
-    /// `name`/`externalMark` (see `init(dto:)`).
-    let displayName: String
     let cfr: String?
     let uvi: String?
     let mmsi: String?
@@ -44,9 +41,13 @@ nonisolated struct VesselOption: Identifiable, Hashable, Sendable, Codable {
     /// `registrationNumber` is the confirmed match for it.
     var rssNumber: String? { registrationNumber }
 
-    /// Maps the wire DTO into the domain type, flattening `identifiers` and deriving
-    /// `displayName` when the API omits `namePln`: `"NAME EXTERNAL_MARK"` when an `externalMark`
-    /// is present, falling back to `name` alone otherwise.
+    /// The vessel's displayed name. A computed property (rather than a stored field derived at
+    /// mapping time) so it always reflects just `name` — never the API's `namePln` or an
+    /// externalMark/registration-code suffix — including for any `VesselOption` already persisted
+    /// on-device from before this change (see ADR-0024's on-device reference-data sync store).
+    var displayName: String { name }
+
+    /// Maps the wire DTO into the domain type, flattening `identifiers`.
     init(dto: VesselDTO) {
         self.id = dto.id
         self.name = dto.name
@@ -62,13 +63,6 @@ nonisolated struct VesselOption: Identifiable, Hashable, Sendable, Codable {
         self.status = dto.status
         self.activeFrom = dto.activeFrom
         self.activeTo = dto.activeTo
-        if let namePln = dto.namePln, !namePln.isEmpty {
-            self.displayName = namePln
-        } else if let mark = dto.identifiers?.externalMark, !mark.isEmpty {
-            self.displayName = [dto.name, mark].joined(separator: " ")
-        } else {
-            self.displayName = dto.name
-        }
     }
 
     /// Groups the convenience initializer's sync-only metadata fields — rarely needed outside
@@ -94,7 +88,6 @@ nonisolated struct VesselOption: Identifiable, Hashable, Sendable, Codable {
     init(
         id: String,
         name: String,
-        displayName: String? = nil,
         externalMark: String? = nil,
         registrationNumber: String? = nil,
         syncMetadata: SyncMetadata = SyncMetadata()
@@ -113,19 +106,5 @@ nonisolated struct VesselOption: Identifiable, Hashable, Sendable, Codable {
         self.status = syncMetadata.status
         self.activeFrom = nil
         self.activeTo = syncMetadata.activeTo
-        self.displayName = Self.derivedDisplayName(name: name, preferred: displayName, externalMark: externalMark)
-    }
-
-    /// Shared display-name derivation rule used by both initializers: the API's own `namePln`/the
-    /// caller-supplied `displayName` wins when non-empty, then `"NAME EXTERNAL_MARK"` when an
-    /// `externalMark` is present, falling back to `name` alone.
-    private static func derivedDisplayName(name: String, preferred: String?, externalMark: String?) -> String {
-        if let preferred, !preferred.isEmpty {
-            return preferred
-        } else if let externalMark, !externalMark.isEmpty {
-            return [name, externalMark].joined(separator: " ")
-        } else {
-            return name
-        }
     }
 }

@@ -3,8 +3,8 @@
 //  record-catch
 //
 //  Phase 2 bilingual Settings screen (see docs/design-specs/settings.md): analytics-
-//  consent toggle (UI-only/stubbed — no analytics SDK), an account/menu link list, and
-//  the "Gear used" row. "Sign out" shows a confirmation dialog, then clears the on-device
+//  consent toggle (UI-only/stubbed — no analytics SDK) and an account/menu link list.
+//  "Sign out" shows a confirmation dialog, then clears the on-device
 //  favourites (ADR-0023) — the rest of sign-out (ending a backend session) remains an
 //  inert seam (see SettingsViewModel) since no session/auth exists yet. Every other link
 //  destination is also a deliberately inert seam — no navigation, auth or networking here.
@@ -169,17 +169,6 @@ struct SettingsView: View {
                 viewModel.signOutTapped()
             }
 
-            Divider().overlay(AppColors.divider)
-
-            SettingsValueRow(
-                label: languageStore.localized("settings.gearUsed.label"),
-                value: viewModel.gearUsed,
-                emptyStateValue: languageStore.localized("settings.gearUsed.value.empty"),
-                changeTitle: languageStore.localized("settings.gearUsed.change"),
-                changeAccessibilityIdentifier: "Settings.gearUsed.change"
-            ) {
-                viewModel.changeGearTapped()
-            }
         }
     }
 
@@ -197,16 +186,6 @@ struct SettingsView: View {
             store.language = .welsh
             return store
         }())
-}
-
-#Preview("Gear used recorded") {
-    SettingsView(
-        viewModel: SettingsViewModel(
-            preferenceStore: InMemoryAnalyticsPreferenceStore(),
-            gearUsed: "Seine nets"
-        )
-    )
-    .environment(AppLanguageStore.preview)
 }
 
 #Preview("Max Dynamic Type") {

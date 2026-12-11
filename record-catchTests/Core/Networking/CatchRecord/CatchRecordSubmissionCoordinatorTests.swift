@@ -356,6 +356,22 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(pendingIDs, [draft.localID])
     }
 
+    /// A `403 Forbidden` (authenticated but not entitled — e.g. a missing app role/scope, see
+    /// ADR-0024's reference-data token-sharing note) is never retried like a `401`: the token is
+    /// valid, so retrying with the same token would fail identically forever. Reverted to Draft
+    /// like any other genuine, non-transient permission failure.
+    func test_submitNow_whenServiceThrowsForbidden_returnsFailedPermanently() async throws {
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.response(status: 403, details: nil))
+        let sut = makeSUT(service: service)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .failedPermanently)
+    }
+
     /// Regression test for the bug where submitting always showed "Could not submit your catch
     /// record. Check your connection and try again" regardless of actual connectivity: whenever
     /// `BACKEND_BASE_URL` is not yet configured for a stage/build,
@@ -859,6 +875,42 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         _ = await sut.submitNow(localID: draft.localID, timeout: 5)
 
         XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_unauthorized retry=true"])
+    }
+
+    /// Mirrors `test_submitNow_whenServiceThrowsForbidden_returnsFailedPermanently`: a `403` is
+    /// logged with its own stable error code (`submission_forbidden`, distinct from
+    /// `submission_unauthorized`) and `retry=false`, so diagnostics can tell "no valid token" apart
+    /// from "valid token, not entitled" (e.g. a missing app role/scope on the Entra side).
+    func test_submitNow_whenServiceThrowsForbidden_logsSubmissionForbidden_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.response(status: 403, details: nil))
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_forbidden retry=false"])
+    }
+
+    /// When the failing response carries the backend's own correlation id (see
+    /// `CatchRecordErrorEnvelope.decodeDetails`), it must be included in the log line so the id can
+    /// be quoted to the backend team — but never when the response had no decodable envelope at all
+    /// (a gateway-level rejection, which still produces a useful log line without one).
+    func test_submitNow_whenFailureCarriesATraceId_includesItInTheLogLine() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(
+            APIError.response(status: 403, details: APIErrorDetails(code: "forbidden", traceId: "abc-123", dataset: nil, retryable: false))
+        )
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=forbidden retry=false traceId=abc-123"])
     }
 
     /// Mirrors `test_submitNow_whenServiceThrowsANonRetryableAPIError_returnsFailedPermanently`: a

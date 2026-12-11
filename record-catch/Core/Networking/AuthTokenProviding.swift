@@ -42,14 +42,16 @@ nonisolated struct EnvironmentTokenProvider: AuthTokenProviding {
 }
 #endif
 
-/// Production placeholder until a real Keychain/MSAL-backed `AuthTokenProviding` lands (see this
-/// file's doc comment and ADR-0024 "Known gap — production bearer token"): always returns `nil`,
-/// so every reference-data request is sent without an `Authorization` header. If the live API
-/// requires one, every `ReferenceDataSyncService.sync()` attempt reports `.failed` for every
-/// dataset — a safe, visible degradation (`SyncErrorBanner`) rather than a crash or a silently
-/// wrong token. Compiled unconditionally (unlike `EnvironmentTokenProvider`) so Release builds
-/// have *some* concrete, non-debug-only `AuthTokenProviding` to construct `RemoteReferenceDataClient`
-/// with.
+/// Production placeholder until every reference-data/catch-record call site is confirmed to supply
+/// a real provider: always returns `nil`, so a request sent through this provider carries no
+/// `Authorization` header. The Catch Recording Service connector has used `MSALAccessTokenProvider`
+/// since ADR-0025; `ReferenceDataSyncCoordinator.make` now defaults to this type purely as a
+/// backstop for call sites with no `Authenticating` instance to hand (tests; legacy callers) — real
+/// app startup (`RecordCatchApp`) always passes `MSALAccessTokenProvider` explicitly instead (see
+/// ADR-0024 "Known gap — production bearer token", now closed). If any call site is ever left on
+/// this placeholder in a live build, every request fails visibly (`401`/`403` surfaced through the
+/// normal sync/submission error UI) rather than silently — a safe degradation, never a crash or
+/// silently wrong token.
 nonisolated struct NilAuthTokenProvider: AuthTokenProviding {
     func bearerToken() async throws -> String? { nil }
 }

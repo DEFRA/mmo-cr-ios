@@ -81,7 +81,7 @@ final class ReferenceDataClientTests: XCTestCase {
 
         XCTAssertEqual(vessels.count, 2)
         XCTAssertEqual(vessels[0].id, "00000000-0000-4000-8000-000000000011")
-        XCTAssertEqual(vessels[0].displayName, "ACHILLES PH1234")
+        XCTAssertEqual(vessels[0].displayName, "ACHILLES")
         XCTAssertEqual(vessels[1].name, "SEA SPRAY")
         XCTAssertEqual(vessels[1].lengthOverallMetres, 11.2)
     }
@@ -140,7 +140,7 @@ final class ReferenceDataClientTests: XCTestCase {
         let vessel = try await sut.fetchVessel(id: vesselId)
 
         XCTAssertEqual(vessel.id, vesselId)
-        XCTAssertEqual(vessel.displayName, "ACHILLES PH1234")
+        XCTAssertEqual(vessel.displayName, "ACHILLES")
     }
 
     func test_fetchVessel_requestsItemURL_withPercentEncodedId() async throws {

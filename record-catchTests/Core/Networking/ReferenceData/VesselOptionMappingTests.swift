@@ -2,8 +2,9 @@
 //  VesselOptionMappingTests.swift
 //  record-catchTests
 //
-//  Covers VesselDTO/VesselOption mapping and displayName derivation for the API's canonical view
-//  (see ADR-0018 §2/§5's correction note on why the connector models canonical, not mobile).
+//  Covers VesselDTO/VesselOption mapping for the API's canonical view (see ADR-0018 §2/§5's
+//  correction note on why the connector models canonical, not mobile). `displayName` is a
+//  computed alias of `name` — the API's `namePln`/`externalMark` are mapped but never shown.
 //
 
 import XCTest
@@ -48,25 +49,25 @@ final class VesselOptionMappingTests: XCTestCase {
         )
     }
 
-    // MARK: displayName derivation
+    // MARK: displayName — always just the vessel name
 
-    func test_init_usesAPINamePln_whenSupplied() {
+    func test_displayName_isAlwaysJustTheName_evenWhenAPISuppliesNamePln() {
         let dto = makeDTO(namePln: "ACHILLES PH1234", externalMark: "PH1234")
 
         let option = VesselOption(dto: dto)
 
-        XCTAssertEqual(option.displayName, "ACHILLES PH1234")
+        XCTAssertEqual(option.displayName, "ACHILLES")
     }
 
-    func test_init_derivesDisplayName_asNameAndExternalMark_whenNamePlnOmitted() {
+    func test_displayName_isAlwaysJustTheName_whenNamePlnOmittedButExternalMarkPresent() {
         let dto = makeDTO(namePln: nil, externalMark: "PH1234")
 
         let option = VesselOption(dto: dto)
 
-        XCTAssertEqual(option.displayName, "ACHILLES PH1234")
+        XCTAssertEqual(option.displayName, "ACHILLES")
     }
 
-    func test_init_derivesDisplayName_asNameAlone_whenExternalMarkAndNamePlnBothOmitted() {
+    func test_displayName_isAlwaysJustTheName_whenExternalMarkAndNamePlnBothOmitted() {
         let dto = makeDTO(namePln: nil, externalMark: nil)
 
         let option = VesselOption(dto: dto)
@@ -131,19 +132,13 @@ final class VesselOptionMappingTests: XCTestCase {
 
     // MARK: Convenience init — hand-built values
 
-    func test_convenienceInit_usesProvidedDisplayName_whenNonEmpty() {
-        let option = VesselOption(id: "1", name: "ACHILLES", displayName: "Custom Display")
-
-        XCTAssertEqual(option.displayName, "Custom Display")
-    }
-
-    func test_convenienceInit_derivesDisplayName_whenOmitted() {
+    func test_convenienceInit_displayNameIsAlwaysJustTheName() {
         let option = VesselOption(id: "1", name: "ACHILLES", externalMark: "PH1234")
 
-        XCTAssertEqual(option.displayName, "ACHILLES PH1234")
+        XCTAssertEqual(option.displayName, "ACHILLES")
     }
 
-    func test_convenienceInit_derivesDisplayName_asNameAlone_whenNoExternalMark() {
+    func test_convenienceInit_displayNameIsAlwaysJustTheName_withNoExternalMark() {
         let option = VesselOption(id: "1", name: "ACHILLES")
 
         XCTAssertEqual(option.displayName, "ACHILLES")

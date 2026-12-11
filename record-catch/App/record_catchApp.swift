@@ -92,9 +92,15 @@ struct RecordCatchApp: App {
         // providers elsewhere in the app) before anything can read it — see that type's doc
         // comment for the "set once in init(), read many times" contract this relies on.
         ReferenceDataStoreProvider.bootstrap(modelContainer: sharedModelContainer)
+        // Shares the same `MSALAccessTokenProvider` adapter `CatchRecordServicesFactory.make` uses
+        // below, so reference-data and Catch Recording Service requests both carry this signed-in
+        // session's Entra access token (confirmed to accept the same `access_as_user` scope on
+        // both backends — ADR-0024 "Known gap — production bearer token", now closed).
+        let referenceDataTokenProvider = MSALAccessTokenProvider(authenticator: { coordinator.sharedAuthenticator })
         _referenceDataSyncCoordinator = State(initialValue: ReferenceDataSyncCoordinator.make(
             store: ReferenceDataStore(modelContainer: sharedModelContainer),
-            connectivityMonitor: monitor
+            connectivityMonitor: monitor,
+            tokenProvider: referenceDataTokenProvider
         ))
         let services = CatchRecordServicesFactory.make(authenticator: { coordinator.sharedAuthenticator })
         _catchRecordServices = State(initialValue: services)

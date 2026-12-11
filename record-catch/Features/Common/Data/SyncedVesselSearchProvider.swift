@@ -24,7 +24,7 @@ nonisolated struct SyncedVesselSearchProvider: VesselProviding {
         let vessels = (try? await store.decodedItems(for: .vessels, as: VesselOption.self)) ?? []
         return vessels
             .filter(Self.isActive)
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// A vessel counts as active unless the API explicitly says otherwise: `status` is anything

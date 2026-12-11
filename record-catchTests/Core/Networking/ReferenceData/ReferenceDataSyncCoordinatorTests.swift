@@ -363,13 +363,17 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     /// test flake between machines/configurations (see `testing.instructions.md` — no implicit
     /// ambient state, inject dependencies via protocols — and
     /// `CatchRecordServicesFactoryTests`'s identical rationale).
+    ///
+    /// `tokenProvider` is left at its default (see `make`'s doc comment) — this test exercises the
+    /// `APIConfiguration` failure path only, which is independent of which token provider was
+    /// supplied.
     @MainActor
     func test_make_whenAPIConfigurationThrows_returnsAUsableCoordinator_backedByFailingClient() throws {
         let store = try makeStore()
         let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
 
         let sut = ReferenceDataSyncCoordinator.make(
-            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration
+            store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider(), configuration: Self.unconfiguredConfiguration
         )
 
         XCTAssertEqual(sut.status, .idle)
@@ -381,7 +385,7 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         let store = try makeStore()
         let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
 
-        let sut = ReferenceDataSyncCoordinator.make(store: store, connectivityMonitor: monitor)
+        let sut = ReferenceDataSyncCoordinator.make(store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider())
         monitor.isOnline = false
 
         XCTAssertFalse(sut.isDeviceOnline)
@@ -400,7 +404,8 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         let logSink = RecordingNetworkLogSink()
 
         _ = ReferenceDataSyncCoordinator.make(
-            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration, logSink: logSink
+            store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider(),
+            configuration: Self.unconfiguredConfiguration, logSink: logSink
         )
 
         XCTAssertEqual(logSink.messages.count, 1)

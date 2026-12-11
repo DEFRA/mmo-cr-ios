@@ -238,15 +238,15 @@ assets) is explicit future work.
 
 ## Known gaps (flagged, not hidden)
 
-- **Production bearer token (now release-blocking, not just a gap).** `AuthTokenProviding` still
-  has no Keychain/MSAL-backed production implementation (ADR-0018 §5's "pending real auth" gap is
-  not closed by this ADR). `ReferenceDataSyncCoordinator.make(store:connectivityMonitor:)` resolves
-  to `NilAuthTokenProvider` (always `nil`) outside `DEBUG`/`ENABLE_DEBUG_REFERENCE_DATA_TOOL`. Now
-  that Home is gated behind a successful sync ("Data before Home" above), a production build with no
-  token will show `DataPreparationView`'s failure state indefinitely — a safe, visible degradation,
-  never silent data loss or a crash, but one that blocks every user from reaching Home at all. **This
-  must be closed before shipping to real users** — track as a follow-up once ADR-0022's Entra
-  integration exposes a reference-data-scoped token.
+- **Production bearer token — closed.** `ReferenceDataSyncCoordinator.make(store:connectivityMonitor:
+  tokenProvider:configuration:logSink:)` now takes an explicit `tokenProvider`, and `RecordCatchApp`
+  passes a shared `MSALAccessTokenProvider` (the same adapter `CatchRecordServicesFactory.make` uses).
+  The reference-data service is confirmed to accept the **same** Entra access token (`access_as_user`
+  scope on the Catch Recording Service's app registration, ADR-0022/ADR-0025) as the Catch Recording
+  Service — no separate reference-data-scoped token or `MMOCRAppConfig` key was needed. The parameter
+  still defaults (Debug: `EnvironmentTokenProvider`, Release: `NilAuthTokenProvider`) purely so test/
+  legacy call sites with no `Authenticating` instance to hand keep compiling; real app startup always
+  supplies the real provider explicitly.
 - **No dedicated "not yet downloaded" full-screen state for individual pickers.**
   `SyncErrorBanner` still covers every other screen uniformly; the port/species/gear pickers
   themselves have no bespoke empty state beyond `DataPreparationView`'s app-wide gate (which only

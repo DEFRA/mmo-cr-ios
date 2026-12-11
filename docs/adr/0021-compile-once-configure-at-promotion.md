@@ -1,6 +1,7 @@
 # ADR 0021 — Compile once, configure at promotion
 
-- Status: Accepted (subject to spike S1 — see Validation); amended 2026-10, 2026-12 (see Amendments); renumbered from 0015
+- Status: Accepted (subject to spike S1 — see Validation); amended 2026-10, 2026-12 (see Amendments; build numbers
+  and re-runs amended by [ADR-0031](0031-version-properties-and-config-revisions.md)); renumbered from 0015
   in 2026-10 (that number belongs to the home merged records list)
 - Date: 2026-09
 - Deciders: iOS engineering / DevOps
@@ -179,6 +180,12 @@ Prod TestFlight distribution as a GitHub Release, created as the job's last step
   Packaged internal-archive handoff artifacts are renamed from `release-archive-test-internal` /
   `release-archive-prod-internal` to `release-archive-packaged-test` / `release-archive-packaged-ext-test`.
   Fastlane lanes still take the app identity (`dev` / `test` / `prod`) and are unchanged.
+- **2026-12 — config revisions and re-runs ([ADR-0031](0031-version-properties-and-config-revisions.md)).** Build
+  numbers become `N.R.0` (internal) and `N.R.1` (external and App Store), where R is the run's config revision, so a
+  new run on the same tag re-packages the same compiled code with the latest configuration. Decision step 5 is
+  widened: any stage whose build is already in TestFlight skips the upload with a run warning instead of failing;
+  *Re-run all jobs* reuses the run's archive instead of recompiling; and Prod stages stop if the marketing version
+  has already been submitted or published. Lanes also take a `stage:` option for their summaries.
 
 ## Sources
 

@@ -125,6 +125,10 @@ certificate and key into an empty store, adding the Test and Prod profiles, and 
 
 ## Amendments
 
+- **2026-12 — [ADR-0031](0031-version-properties-and-config-revisions.md):** the version now lives only in the root
+  `version.properties` (included by `Config/Base.xcconfig`); the app target no longer sets it, and the tag scripts
+  and Fastlane read that file. TestFlight builds are `N.R.0` / `N.R.1`, where R is the run's config revision, so a
+  configuration-only release is a new run on the same tag.
 - **2026-09 — [ADR-0020](0020-build-time-app-identity-configuration.md):** versions move from `project.pbxproj`
   to `Config/Base.xcconfig` (§3a's single source of truth is now that file); the tag scripts read it through
   Fastlane. The three identities, `.xcconfig`/schemes and the CI-injected backend URL follow-ups are defined there.

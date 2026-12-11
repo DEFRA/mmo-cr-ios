@@ -17,7 +17,8 @@ Info.plist dictionary from GitHub Environment variables.
 
 | File | Purpose |
 |---|---|
-| `Config/Base.xcconfig` | Shared settings for every build configuration; includes the optional `Config/Local.xcconfig` |
+| `version.properties` | **The app version** — `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, the only place to change them (ADR-0031) |
+| `Config/Base.xcconfig` | Shared settings for every build configuration; includes `version.properties` and the optional `Config/Local.xcconfig` |
 | `Config/Local.xcconfig` | **Yours, git-ignored, optional.** Local values for the keys in the schema, e.g. `CR_APP_CFG_API_BASE_URL = http:/$()/localhost:3002` (or the CDP **dev** environment's reference-data API, `https:/$()/mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/reference-data-service` — see below) |
 | `Config/Local.xcconfig.example` | Illustrative starting point for `Config/Local.xcconfig`; not checked against the schema and not required |
 | `Config/app-config.schema.json` | The only maintained configuration file: allow-list of `MMOCRAppConfig` keys |
@@ -112,6 +113,29 @@ reachable under the same CDP dev gateway but a different path prefix:
 4. The release pipeline's `dev` GitHub Environment must also carry this key as a `CR_APP_CFG_*` variable
    (see `ci-cd.instructions.md`) for Dev/TestFlight builds to resolve the same address.
 
+## Versioning and releasing
+
+The version lives only in [`version.properties`](version.properties) (xcconfig syntax), which `Config/Base.xcconfig`
+includes, so Xcode, local builds and CI read the same values ([ADR-0031](docs/adr/0031-version-properties-and-config-revisions.md)).
+Do not set *Version* or *Build* in Xcode's General tab — that writes them into `project.pbxproj`, and CI fails.
+
+- **Every PR** (except Dependabot) raises `CURRENT_PROJECT_VERSION`, and `MARKETING_VERSION` when the release needs
+  it. Merging to `main` tags the commit `v<MARKETING_VERSION>-BUILD_<CURRENT_PROJECT_VERSION>`.
+- **Release:** Actions → *iOS Release* → *Run workflow*, "Use workflow from" → **Tags** → the tag; tick `dev` /
+  `test` / `prod`, leave `config_revision` empty. Each app is compiled once and moves through its approval gates.
+- **TestFlight build numbers** read as *build . config revision . channel*: `40.0.0` is build 40, revision 0,
+  internal; `40.0.1` is its external (and App Store) build.
+- **Configuration-only release** (new `CR_APP_CFG_*` values, same code): change the GitHub Environment variables,
+  then run *iOS Release* again on the **same tag** with `config_revision` empty. The run gets the next revision
+  (`40.1.0` / `40.1.1`), shown in the run name and summary. No source change or new tag.
+- **Re-running a failed or rejected run** (*Re-run failed jobs* or *Re-run all jobs*) finishes that run: nothing is
+  recompiled and builds already in TestFlight are skipped with a ⚠️ warning saying the configuration was **not**
+  applied. To ship new configuration, start a new run instead.
+- **Recovery:** to finish an earlier run's release in a new run (for example after its approval expired), set
+  `config_revision` to that run's revision; stages already uploaded are skipped.
+- **App Store:** once `MARKETING_VERSION` has been submitted for review or released, Prod stages stop with an error —
+  raise `MARKETING_VERSION` in a PR and release the new tag.
+
 ## Testing
 
 - Unit tests: `record-catchTests` (XCTest)
@@ -139,3 +163,4 @@ See `docs/adr/` for the full history of architecture decisions, including:
 - ADR-0001 — app architecture pattern
 - ADR-0004 — port selection API-shaped stub seam
 - ADR-0018 — reference data API connector and build-time configuration
+- ADR-0031 — version.properties and config revisions (release versioning)

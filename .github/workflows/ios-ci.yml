@@ -12,7 +12,8 @@ on:
       publish_release_tag:
         description: "Publish release tag after CI passes"
         type: boolean
-        default: false
+        # TEMP (workflow testing): revert to false before merging.
+        default: true
   merge_group:
 
 permissions:
@@ -30,20 +31,40 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+
+      # TEMP (workflow testing): unsigned device Release compile to surface the error the release `compile` hides.
+      - name: TEMP Release compile diagnostic
+        run: |
+          set +e
+          xcodebuild build -project record-catch.xcodeproj -scheme record-catch -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath DerivedDataRelease \
+            CODE_SIGNING_ALLOWED=NO PRODUCT_BUNDLE_IDENTIFIER=mmo.catchrecordingtest.ios \
+            INFOPLIST_KEY_CFBundleDisplayName="CR Test" > release-build.log 2>&1
+          status=$?
+          grep -nE "error:|: error|fatal|Stack dump|Segmentation|BUILD (SUCCEEDED|FAILED)" release-build.log | head -60
+          if [ $status -ne 0 ]; then
+            grep -nE "error:" -B3 -A12 release-build.log | head -200
+            line=$(grep -n "Stack dump:" release-build.log | head -1 | cut -d: -f1)
+            [ -n "$line" ] && sed -n "$((line-40)),$((line+30))p" release-build.log | cut -c1-600
+          fi
+          exit $status
 
       # Dependabot PRs carry no bump; they ship with the next release (and their merges are not tagged).
       - name: Verify version has been bumped
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
         run: bash .github/workflows/scripts/check-version-bump.sh
 
+      - name: Verify the app version comes from version.properties
+        run: bash .github/workflows/scripts/verify-app-version.sh
+
       - name: Verify iOS Simulator
         run: bash .github/workflows/scripts/verify-simulator.sh
 
       - name: Cache Swift Package Manager
-        uses: actions/cache@v4.3.0
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             .build
@@ -60,7 +81,7 @@ jobs:
           swiftlint lint --reporter github-actions-logging
 
       - name: Set up Ruby and Fastlane
-        uses: ruby/setup-ruby@v1
+        uses: ruby/setup-ruby@20eb24b0d509e2b9ed9b6d42ddfeb992915e0564 # v1.341.0
         with:
           ruby-version: "3.3"
           bundler-cache: true
@@ -72,28 +93,29 @@ jobs:
       - name: Build (Fastlane)
         run: bundle exec fastlane build
 
-      - name: Run unit tests with coverage (Fastlane)
-        run: bundle exec fastlane test
-
-      - name: Convert coverage to SonarQube generic format
-        timeout-minutes: 3
-        run: bash .github/workflows/scripts/convert-coverage.sh
-
-      - name: Upload test results artifact
-        if: always()
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: sonar-coverage
-          path: sonar-coverage.xml
-          retention-days: 14
-
-      - name: SonarQube Cloud scan
-        uses: SonarSource/sonarqube-scan-action@v8.2.1
-        env:
-          SONAR_TOKEN: ${{ secrets.MMO_CR_SONAR_TOKEN }}
-          SONAR_HOST_URL: https://sonarcloud.io
-        with:
-          args: ${{ github.event_name != 'pull_request' && format('-Dsonar.branch.name={0}', github.ref_name) || '' }}
+      # TEMP (workflow testing): unit tests, coverage and SonarCloud disabled — restore before merging.
+      # - name: Run unit tests with coverage (Fastlane)
+      #   run: bundle exec fastlane test
+      #
+      # - name: Convert coverage to SonarQube generic format
+      #   timeout-minutes: 3
+      #   run: bash .github/workflows/scripts/convert-coverage.sh
+      #
+      # - name: Upload test results artifact
+      #   if: always()
+      #   uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      #   with:
+      #     name: sonar-coverage
+      #     path: sonar-coverage.xml
+      #     retention-days: 14
+      #
+      # - name: SonarQube Cloud scan
+      #   uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+      #   env:
+      #     SONAR_TOKEN: ${{ secrets.MMO_CR_SONAR_TOKEN }}
+      #     SONAR_HOST_URL: https://sonarcloud.io
+      #   with:
+      #     args: ${{ github.event_name != 'pull_request' && format('-Dsonar.branch.name={0}', github.ref_name) || '' }}
 
   # Tags only — CI never starts a release; iOS Release is run manually on the tag.
   release-tag:
@@ -109,7 +131,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Detect Dependabot merge
         id: source

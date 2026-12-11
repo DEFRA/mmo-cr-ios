@@ -77,10 +77,10 @@ Do not run a second, separate validation round — the plan is checked against t
   branch-protection-friendly checks.
 - **Release pipelines** — a single manually dispatched `ios-release.yml` (Fastlane, run on a release tag, with
   `dev`/`test`/`prod` stage inputs, all ticked by default) whose separate `compile` job **compiles each selected app
-  once** (dev/test/prod bundle IDs) from the **same tagged commit**; the stage jobs then upload `N` to internal
+  once** (dev/test/prod bundle IDs) from the **same tagged commit**; the stage jobs then upload `N.R.0` to internal
   TestFlight and, **in the same run**, promote to external TestFlight by **re-packaging the same archive with the
-  external backend URL (build `N.1`) — no recompile** — then submit that same Prod `N.1` upload to the App Store
-  (ADR-0021). There is **no** separate promotion workflow; GitHub's 35-day run / 30-day approval limits are accepted.
+  external backend URL (build `N.R.1`) — no recompile** — then submit that same Prod `N.R.1` upload to the App Store
+  (ADR-0021, ADR-0031). R is the run's config revision: a configuration-only release is a new run on the same tag. There is **no** separate promotion workflow; GitHub's 35-day run / 30-day approval limits are accepted.
 - **Fastlane** — `Fastfile` lanes, `Appfile`, `Matchfile`/signing config, `Gemfile` pinning.
 - **Signing & secrets** — App Store Connect API key auth, temporary keychains, Match vs manual `.p12` vs
   Xcode Cloud managed signing (decided in your plan + an ADR), Environment-scoped encrypted secrets.
@@ -89,7 +89,7 @@ Do not run a second, separate validation round — the plan is checked against t
   reviewers (self-approval prevented where supported), plus the ungated `release-build` Environment for the compile
   job; secrets scoped per stage; each stage Environment holds
   its stage config as `CR_APP_CFG_*` variables (allow-listed in `Config/app-config.schema.json`).
-- **Versioning** — Marketing version and build number sourced from `Config/Base.xcconfig`; release tag (`v<marketing_version>-BUILD_<current_project_version>`) published by *iOS CI* on every non-Dependabot merge to `main` or a manual run with `publish_release_tag: true`; CI never starts a release; *iOS Release* runs only by manual dispatch on a tag, with the version taken only from the code; external promotions use `N.1`; `GitCommitSHA` embedded as `Info.plist` traceability metadata (never the build number).
+- **Versioning** — Marketing version and build number sourced only from the root `version.properties` (included by `Config/Base.xcconfig`; never set on the target — ADR-0031); release tag (`v<marketing_version>-BUILD_<current_project_version>`) published by *iOS CI* on every non-Dependabot merge to `main` or a manual run with `publish_release_tag: true`; CI never starts a release; *iOS Release* runs only by manual dispatch on a tag, with the version taken only from the code; uploads are `N.R.0` internal / `N.R.1` external, R = earlier release runs on the tag (optional `config_revision` override); a submitted or published marketing version stops the Prod stages; `GitCommitSHA` embedded as `Info.plist` traceability metadata (never the build number).
 - **Configuration & identity (frozen)** — three bundle IDs (`mmo.catchrecordingdev.ios` /
   `mmo.catchrecordingtest.ios` / `mmo.catchrecording.ios`) as three App Store Connect apps serving five
   backends, identity set by Fastlane build-setting overrides at compile time and the single backend URL injected from
@@ -152,8 +152,9 @@ recorded as governed ADRs.
 - **DO NOT** remove or weaken the manual-approval gates on `test`, `perf-test`, `ext-test`,
   `pre-prod` or `production`.
 - **DO NOT** query App Store Connect for the build number. **DO NOT recompile** when promoting to external
-  TestFlight — promotion re-packages the same archive (URL + `N.1`) and must prove it (Mach-O UUID match,
-  `codesign` verify, internal backend host absent). The App Store submission is the same `N.1` upload.
+  TestFlight — promotion re-packages the same archive (URL + `N.R.1`) and must prove it (Mach-O UUID match,
+  `codesign` verify, internal backend host absent). The App Store submission is the same `N.R.1` upload. **DO NOT** re-upload a build
+  number already in TestFlight — skip it with a run warning; new configuration needs a new run (next R).
 - **DO NOT** commit backend URLs — they come only from GitHub Environment variables.
 - **DO NOT** perform a real production/TestFlight upload to "test" a pipeline.
 - **DO NOT** write application/feature code or tests — that is the iOS Developer's role.

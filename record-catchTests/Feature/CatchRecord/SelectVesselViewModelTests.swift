@@ -4,8 +4,8 @@ import XCTest
 @MainActor
 final class SelectVesselViewModelTests: XCTestCase {
 
-    private let achilles = VesselOption(id: "v-achilles", name: "ACHILLES", displayName: "ACHILLES PH1234", registrationNumber: "A12345")
-    private let seaSpray = VesselOption(id: "v-seaspray", name: "SEA SPRAY", displayName: "SEA SPRAY BM45")
+    private let achilles = VesselOption(id: "v-achilles", name: "ACHILLES", registrationNumber: "A12345")
+    private let seaSpray = VesselOption(id: "v-seaspray", name: "SEA SPRAY")
 
     // MARK: - Loading
 

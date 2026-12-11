@@ -185,13 +185,17 @@ extension ReferenceDataSyncCoordinator {
     /// a fresh `URLSessionHTTPClient`, wrapping `store` in a `ReferenceDataSyncService`, and bound
     /// to `connectivityMonitor.isOnline` (see ADR-0024 "Triggers").
     ///
-    /// - Note (known gap — ADR-0024 "Known gap — production bearer token"): `AuthTokenProviding`
-    ///   has no production (Keychain/MSAL-backed) implementation yet — outside `DEBUG`/
-    ///   `ENABLE_DEBUG_REFERENCE_DATA_TOOL` this resolves to `NilAuthTokenProvider`, so every
-    ///   request is sent unauthenticated. If the live API requires a bearer token, every sync
-    ///   attempt reports `.failed` uniformly (`SyncErrorBanner` shows, the app keeps working with
-    ///   whatever is already on-device) rather than crashing — a safe degradation, not silent data
-    ///   loss, but production bearer-token support must land before this ships to real users.
+    /// - Note (ADR-0024 "Known gap — production bearer token", now closed): the reference-data
+    ///   service is confirmed to accept the **same** Entra access token (`access_as_user` scope) as
+    ///   the Catch Recording Service (ADR-0025), so `RecordCatchApp` passes a shared
+    ///   `MSALAccessTokenProvider` here. `tokenProvider` defaults to the prior Debug-only
+    ///   environment-variable override (or `NilAuthTokenProvider` outside Debug) purely so existing
+    ///   call sites/tests that have no `Authenticating` instance to hand keep compiling — real app
+    ///   startup always supplies the real provider explicitly and must never rely on this default.
+    /// - Parameter tokenProvider: Supplies the bearer token attached to every reference-data
+    ///   request. `RecordCatchApp` passes `MSALAccessTokenProvider(authenticator:)`, the same
+    ///   adapter `CatchRecordServicesFactory.make` uses, so both backends share one signed-in
+    ///   session's token. See the defaulting note above.
     /// - Parameter connectivityMonitor: kept weak inside the returned coordinator's `isOnline`
     ///   closure — matches `RootSessionCoordinator.make(connectivityMonitor:)`'s pattern of reusing
     ///   the app's single `NWPathMonitor`-backed instance rather than constructing a second one.
@@ -211,6 +215,7 @@ extension ReferenceDataSyncCoordinator {
     static func make(
         store: ReferenceDataStore,
         connectivityMonitor: any ConnectivityMonitoring,
+        tokenProvider: any AuthTokenProviding = makeDefaultTokenProvider(),
         configuration: (() throws -> APIConfiguration) = { try APIConfiguration(service: .referenceData) },
         logSink: NetworkLogSink = OSLogNetworkLogSink()
     ) -> ReferenceDataSyncCoordinator {
@@ -219,7 +224,7 @@ extension ReferenceDataSyncCoordinator {
             client = RemoteReferenceDataClient(
                 httpClient: URLSessionHTTPClient(),
                 configuration: try configuration(),
-                tokenProvider: makeTokenProvider()
+                tokenProvider: tokenProvider
             )
         } catch {
             // Never a silent degradation (DEFRA mobile "must log errors" requirement) — without
@@ -238,7 +243,10 @@ extension ReferenceDataSyncCoordinator {
         )
     }
 
-    private static func makeTokenProvider() -> any AuthTokenProviding {
+    /// `tokenProvider`'s default — see that parameter's doc comment. Kept only so call sites with no
+    /// `Authenticating` instance available (tests; legacy callers) keep compiling; never relied upon
+    /// by real app startup, which always passes `MSALAccessTokenProvider` explicitly.
+    private static nonisolated func makeDefaultTokenProvider() -> any AuthTokenProviding {
         #if DEBUG || ENABLE_DEBUG_REFERENCE_DATA_TOOL
         EnvironmentTokenProvider()
         #else

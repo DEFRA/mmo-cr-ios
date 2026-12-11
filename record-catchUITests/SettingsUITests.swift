@@ -4,8 +4,8 @@
 //
 //  Journey tests for the Phase 2 Settings screen (see docs/design-specs/settings.md),
 //  hosted via the `-uiTestSettings` launch argument. Covers the analytics-consent
-//  toggle, the account/menu link list, the "Gear used" row's empty state, and the
-//  "Sign out" confirmation dialog (UI-only — no auth/session exists yet).
+//  toggle, the account/menu link list, and the "Sign out" confirmation dialog
+//  (UI-only — no auth/session exists yet).
 //
 
 import XCTest
@@ -19,7 +19,6 @@ final class SettingsUITests: XCTestCase {
         static let linkPrivacyNotice = "Settings.link.privacyNotice"
         static let linkSupportInformation = "Settings.link.supportInformation"
         static let linkSignOut = "Settings.link.signOut"
-        static let gearUsedChange = "Settings.gearUsed.change"
     }
 
     override func setUpWithError() throws {
@@ -86,15 +85,15 @@ final class SettingsUITests: XCTestCase {
     }
 
     @MainActor
-    func test_gearUsedRow_showsEmptyStateAndChangeLink() {
+    func test_gearUsedRow_isNotShown() {
+        // Regression guard: the "Gear used" row (and its "manage favourites" entry point)
+        // was removed from Settings per product request — do not re-add it (see
+        // docs/design-specs/settings.md's 2026-10-12 implementation note).
         let app = launch()
 
-        XCTAssertTrue(app.staticTexts["Gear used"].waitForExistence(timeout: 5))
-        // Empty state (deviation #5 — never the Figma mock's literal placeholder "Cell").
-        XCTAssertTrue(app.staticTexts["Not yet recorded"].exists)
-        XCTAssertFalse(app.staticTexts["Cell"].exists)
-
-        XCTAssertTrue(element(app, ID.gearUsedChange).exists)
+        XCTAssertTrue(app.staticTexts[ID.title].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Gear used"].exists)
+        XCTAssertFalse(element(app, "Settings.gearUsed.change").exists)
     }
 
     @MainActor

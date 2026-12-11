@@ -312,11 +312,11 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
                 // which also resolve to `.queued` here (see the comment above). Never includes the
                 // draft's own content — only the machine-readable error code and whether it will
                 // be retried.
-                logSubmissionFailure(errorCode: errorCode, retry: true)
+                logSubmissionFailure(errorCode: errorCode, retry: true, traceId: apiError.traceId)
                 return .queued
             }
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: errorCode)
-            logSubmissionFailure(errorCode: errorCode, retry: false)
+            logSubmissionFailure(errorCode: errorCode, retry: false, traceId: apiError.traceId)
             return .failedPermanently
         } catch {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "submission_unknown_error")
@@ -327,12 +327,18 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 
     /// Logs one submission attempt's failure outcome via `logSink` (DEFRA mobile "must log
     /// errors" requirement — security.instructions.md). Deliberately carries only the
-    /// already-non-sensitive, machine-readable `errorCode` (see `markSubmissionFailed`) and
-    /// whether the queue will retry — never the draft's own content, never the local record id
-    /// (a device-local identifier with no diagnostic value on its own), so there is nothing here
-    /// that could leak personal data into device logs.
-    private func logSubmissionFailure(errorCode: String, retry: Bool) {
-        logSink.log("Catch record submission failed: errorCode=\(errorCode) retry=\(retry)")
+    /// already-non-sensitive, machine-readable `errorCode` (see `markSubmissionFailed`), the
+    /// server's own correlation id (`traceId`, when the response carried one — e.g. a gateway-level
+    /// `403` rejection with no decodable envelope still has a trace header to quote to the backend
+    /// team) and whether the queue will retry — never the draft's own content, never the local
+    /// record id (a device-local identifier with no diagnostic value on its own), so there is
+    /// nothing here that could leak personal data into device logs.
+    private func logSubmissionFailure(errorCode: String, retry: Bool, traceId: String? = nil) {
+        guard let traceId else {
+            logSink.log("Catch record submission failed: errorCode=\(errorCode) retry=\(retry)")
+            return
+        }
+        logSink.log("Catch record submission failed: errorCode=\(errorCode) retry=\(retry) traceId=\(traceId)")
     }
 
     /// Resolves the vessel for an already-queued `payload` — the snapshot captured at selection
@@ -547,6 +553,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         if apiError == .invalidConfiguration { return "catch_record_service_not_configured" }
         if apiError.isConflict { return "submission_conflict" }
         if apiError.isUnauthorized { return "submission_unauthorized" }
+        if apiError.isForbidden { return "submission_forbidden" }
         return "unknown_api_error"
     }
 }

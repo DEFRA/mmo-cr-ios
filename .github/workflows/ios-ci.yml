@@ -88,6 +88,8 @@ jobs:
           grep -nE "error:|: error|fatal|Stack dump|Segmentation|BUILD (SUCCEEDED|FAILED)" release-build.log | head -60
           if [ $status -ne 0 ]; then
             grep -nE "error:" -B3 -A12 release-build.log | head -200
+            line=$(grep -n "Stack dump:" release-build.log | head -1 | cut -d: -f1)
+            [ -n "$line" ] && sed -n "$((line-40)),$((line+30))p" release-build.log | cut -c1-600
           fi
           exit $status
 

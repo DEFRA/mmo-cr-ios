@@ -96,6 +96,7 @@ final class AddSpeciesViewModelTests: XCTestCase {
         let router = CatchRecordRouter()
         let favourites = StubFavouriteSpeciesProvider()
         let sut = makeSUT(router: router, favouriteSpecies: favourites)
+        await sut.loadSpecies()
         sut.query = cod.name
         sut.selectedName = cod.name
 
@@ -113,6 +114,7 @@ final class AddSpeciesViewModelTests: XCTestCase {
     func test_submit_whenSaveFails_setsSaveFailed_andDoesNotRoute() async {
         let router = CatchRecordRouter()
         let sut = makeSUT(router: router, favouriteSpecies: FailingFavouriteSpeciesProvider())
+        await sut.loadSpecies()
         sut.query = cod.name
         sut.selectedName = cod.name
 
@@ -120,5 +122,25 @@ final class AddSpeciesViewModelTests: XCTestCase {
 
         XCTAssertTrue(sut.saveFailed)
         XCTAssertTrue(router.path.isEmpty)
+    }
+
+    /// Regression test for the 2026-12 species reference-id fix (ADR-0028 addendum "species
+    /// reference id fix"): `selectedSpecies` must resolve the real option loaded from the search
+    /// provider — carrying its genuine reference-data `id` — never fabricate one equal to the
+    /// display name.
+    func test_selectedSpecies_afterLoad_carriesTheRealIdFromTheProvider_notTheDisplayName() async {
+        let realSpecies = SpeciesOption(
+            id: "38b6b9b0-37fb-4b1a-9b8e-9a0f9e5e6b1a",
+            name: "King crabs, stone crabs nei (KCX)"
+        )
+        let sut = makeSUT(
+            router: CatchRecordRouter(),
+            speciesSearch: StubSpeciesSearchProvider(species: [realSpecies])
+        )
+        await sut.loadSpecies()
+        sut.selectedName = realSpecies.name
+
+        XCTAssertEqual(sut.selectedSpecies?.id, realSpecies.id)
+        XCTAssertNotEqual(sut.selectedSpecies?.id, realSpecies.name)
     }
 }

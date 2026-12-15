@@ -140,7 +140,7 @@ final class DraftActionViewModelTests: XCTestCase {
 
         XCTAssertNotNil(sharedDraft.catchRecordReference)
         XCTAssertNotEqual(sharedDraft.catchRecordReference, SelectVesselViewModel.placeholderReferenceNumber)
-        XCTAssertTrue(sharedDraft.catchRecordReference?.hasPrefix("A12345-") ?? false)
+        XCTAssertTrue(sharedDraft.catchRecordReference?.hasPrefix("GBR-A12345-") ?? false)
     }
 
     func test_resumeDraft_withUnknownLocalID_startsBlank_stillPushesSelectVessel() async {

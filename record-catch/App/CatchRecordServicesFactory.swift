@@ -29,7 +29,7 @@ enum CatchRecordServicesFactory {
     ///     exercise the `Stub*` branch deterministically without relaunching the process with a
     ///     `-uiTest*` argument (mirrors `ReferenceDataSyncCoordinator`'s own `isUITesting` seam).
     ///   - configuration: Defaults to resolving the Catch Recording Service's base URL (the shared
-    ///     `BACKEND_BASE_URL` plus its `catch-record-service` path prefix — ADR-0030) from
+    ///     `BACKEND_BASE_URL` plus its `catch-recording-service` path prefix — ADR-0030) from
     ///     `Bundle.main`; injectable so tests can exercise the real-services branch without an
     ///     actual configured bundle.
     ///   - logSink: Where the "not configured" diagnostic below is written. Defaults to the

@@ -60,6 +60,18 @@ final class AddSpeciesViewModel {
 
     /// Species names available to the search field (loaded from the species provider).
     private(set) var speciesNames: [String] = []
+    /// The full species options backing `speciesNames`, keyed by `name` — kept alongside the
+    /// plain-string list so `selectedSpecies` can resolve the **real** reference-data `id` for
+    /// whatever the user picked (2026-12 fix — root cause of a recurring submission `502
+    /// UPSTREAM_INVALID_RESPONSE`, ADR-0028 addendum "species reference id fix"). Previously
+    /// `selectedSpecies` reconstructed a brand-new `SpeciesOption` via `SpeciesOption.init(name:)`,
+    /// which — exactly like `GearOption`'s canonical/mobile id bug (ADR-0028 "gear reference id
+    /// fix") — sets `id` to the display **name** string (e.g. `"King crabs, stone crabs nei
+    /// (KCX)"`) rather than a real GUID. That bogus id was then saved to favourites and flowed
+    /// straight through to `CatchRecordPayloadMapper`'s `speciesCaught[].id`, which the backend's
+    /// `resolveSpecies` tries to resolve against the Reference Data Service — a non-GUID string
+    /// there fails upstream validation and surfaces as this exact `502`.
+    private var availableSpecies: [SpeciesOption] = []
 
     private let request: AddSpeciesRequest
     private let router: CatchRecordRouter
@@ -78,9 +90,13 @@ final class AddSpeciesViewModel {
         self.favouriteSpecies = favouriteSpecies
     }
 
-    /// The selected `SpeciesOption`, if the user has chosen one from the list.
+    /// The selected `SpeciesOption`, if the user has chosen one from the list. Resolved by
+    /// looking up the real, reference-data-backed option from `availableSpecies` rather than
+    /// fabricating one from the display name alone — see `availableSpecies`' doc comment for why
+    /// that previously corrupted the species' `id`.
     var selectedSpecies: SpeciesOption? {
-        selectedName.map(SpeciesOption.init(name:))
+        guard let selectedName else { return nil }
+        return availableSpecies.first { $0.name == selectedName }
     }
 
     /// Current validation message, once a submit has been attempted.
@@ -105,7 +121,9 @@ final class AddSpeciesViewModel {
     /// Loads the searchable species list up front so the field can filter locally. Failures leave
     /// the list empty (the search simply returns no results) rather than blocking the screen.
     func loadSpecies() async {
-        speciesNames = ((try? await speciesSearch.allSpecies()) ?? []).map(\.name)
+        let species = (try? await speciesSearch.allSpecies()) ?? []
+        availableSpecies = species
+        speciesNames = species.map(\.name)
     }
 
     /// Validates the selection, then adds it to favourites and routes back to the recorded screen.

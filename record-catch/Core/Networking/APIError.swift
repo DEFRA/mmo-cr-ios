@@ -110,6 +110,28 @@ extension APIError {
         return nil
     }
 
+    /// A short, non-sensitive diagnostic detail for failure modes `errorCode` cannot describe —
+    /// `.invalidRequest`'s client-side precondition reason, `.decoding`'s description, or a
+    /// `.response` whose body carried no decodable error envelope (so `errorCode` is `nil` but the
+    /// HTTP status is still worth logging). Intended for diagnostic logging only (DEFRA mobile
+    /// "must log errors" requirement — security.instructions.md); never shown to the user. Safe to
+    /// log in full: `.invalidRequest`'s reason and `.decoding`'s description are both generated
+    /// locally from non-sensitive request/response shape facts (a version/limit/size out of range,
+    /// a decode failure description), never from raw request/response body content or server
+    /// free-text.
+    var diagnosticDetail: String? {
+        switch self {
+        case .invalidRequest(let reason):
+            return reason
+        case .decoding(let description):
+            return description
+        case let .response(status, details) where details == nil:
+            return "HTTP \(status), no decodable error envelope"
+        case .invalidConfiguration, .offline, .timedOut, .response:
+            return nil
+        }
+    }
+
     private var statusCode: Int? {
         if case let .response(status, _) = self { return status }
         return nil

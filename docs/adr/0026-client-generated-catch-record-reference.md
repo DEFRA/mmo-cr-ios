@@ -17,13 +17,15 @@ reference immediately.
 
 ## Decision
 
-### 1. Format: `{RSS}-{DDMMYYYY}-{HHMMSS}`
+### 1. Format: `{RSS}-{DDMMYYYY}-{HHMMSS}` — ⚠️ superseded, see "Amendment (2026-12)" below
 
-`CatchRecordReferenceGenerator` (`Core/Models/CatchRecordReference.swift`) builds
+`CatchRecordReferenceGenerator` (`Core/Models/CatchRecordReference.swift`) originally built
 `"{rssNumber}-{ddMMyyyy}-{HHmmss}"`, e.g. `A12345-27072026-150815`, from the vessel's RSS
 (Registry of Shipping and Seamen) number and the current UK local time (`Europe/London`, not UTC —
 fishers read trip/catch times on local clocks). A fixed `en_US_POSIX`/Gregorian calendar is used for
 the date/time components so the result never depends on the user's own calendar/locale preference.
+**As of the 2026-12 amendment, the generator instead builds `GBR-{rssNumber}-{ddMMyy}-{HHmmss}`** —
+see that amendment for why. The UK-local-time and fixed-calendar reasoning here is unchanged.
 
 ### 2. Generated once, the moment a vessel is confirmed
 
@@ -66,6 +68,47 @@ around: the client does not attempt to reshape its reference to fit the document
 server pattern, since the server pattern itself looks like it predates this app's agreed format.
 Track resolution with the backend team before the Catch Recording Service connector's `createDraft`
 is wired to a real screen.
+
+## Amendment (2026-12, superseded same day): omit the field rather than block submission
+
+Once `createDraft` was wired to a real screen, every submission failed outright with a live
+`400 INVALID_REQUEST`. A first fix had `CatchRecordSubmissionCoordinator` check the locally-generated
+reference against the service's required shape and omit the field from `createDraft` entirely when
+it didn't match — relying on the service's own OpenAPI spec documenting the field as optional and
+"auto-generated when omitted." This was superseded the same day by the amendment below, at explicit
+product/engineering direction: generate a reference that matches the server's format directly,
+rather than never sending a client-chosen reference at all.
+
+## Amendment (2026-12): generate the service's own format directly
+
+**This supersedes both the original "don't reshape" decision above and the "omit the field" amendment
+that followed it.** `CatchRecordReferenceGenerator.generate(rssNumber:)` now produces
+`GBR-{RSS}-{DDMMYY}-{HHMMSS}` (e.g. `GBR-A12345-270726-150815`) — the Catch Recording Service's own
+required `catchRecordReference` shape (`^GBR-[A-Z0-9]+-\d{6}-\d{6}$`, confirmed in
+`docs/api/catch-recording-service-openapi.yaml`) — directly, rather than the original
+`{RSS}-{DDMMYYYY}-{HHMMSS}` format (no `GBR` prefix, 4-digit year). A client-generated reference is
+therefore now accepted by `POST /v1/catch-records` outright, with no dependency on a backend
+validation change.
+
+`CatchRecordReferenceGenerator.matchesServicePattern(_:)` and
+`CatchRecordSubmissionCoordinator.servicePatternCompatibleReference(_:)` are **kept**, not removed,
+as a defensive backward-compatibility guard: a draft whose `catchRecordReference` was generated and
+persisted **before** this amendment (the old format) would otherwise be forwarded to `createDraft`
+and rejected. That one case still has the field omitted, letting the service auto-generate its own
+canonical reference for it — a safe, visible degradation for pre-existing local drafts only, not the
+new standard behaviour.
+
+### Known follow-up: reconciling the server's canonical reference for pre-existing drafts
+
+For the one remaining case above (a draft predating this amendment), the service's auto-generated
+reference (returned in `StandardSaveResponseDTO.catchRecordReference` from that `createDraft` call)
+is **not yet** written back into the local draft/UI. Until that reconciliation exists, such a draft's
+displayed reference can differ from the one the service records as canonical and uses on later
+receipts/history. This is flagged, not hidden, as a known simplification (mirrors
+`CatchRecordPayloadMapper`'s own "Known simplifications" precedent) — track reconciling the two
+before this journey leaves its current development phase. Every draft created from this amendment
+onward is unaffected, since its locally-generated reference already matches what the service accepts
+and records.
 
 ## Consequences
 

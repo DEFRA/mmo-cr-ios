@@ -382,6 +382,16 @@ extension GearOption {
     /// (kept separately as `referenceId`) — so favourites keyed on the gear code (ADR-0012) are
     /// unaffected by this connector.
     ///
+    /// `referenceId` is `mobile.id`, **never** `canonical.id` — confirmed against the Catch
+    /// Recording Service's own source (`gears-client.js`'s `getGearById`, which always queries
+    /// `view=mobile`) that re-resolving a submitted gear only ever matches against the mobile
+    /// view's own id namespace. The canonical and mobile responses are two independent requests
+    /// joined only by `code` above (never by `id`), so `canonical.id` and `mobile.id` are not
+    /// guaranteed to agree — sending `canonical.id` back either resolves to the wrong mobile item
+    /// (a mismatched measurement catalogue) or none at all, both surfacing as a
+    /// `502 UPSTREAM_INVALID_RESPONSE` on submission (ADR-0028 addendum "Gear reference id fix,
+    /// take two").
+    ///
     /// Only characteristics whose `vesselLengthApplicability` includes `vesselLengthBand`
     /// (default `currentVesselLengthBand`) are kept; `fixed: true` becomes a required (per-
     /// favourite) measurement, `fixed: false` becomes a variable (per-trip) one. A gear with no
@@ -430,7 +440,7 @@ extension GearOption {
             requiredMeasurements: requiredMeasurements,
             variableMeasurements: variableMeasurements,
             apiMetadata: APIMetadata(
-                referenceId: canonical.id,
+                referenceId: mobile.id,
                 categoryCode: mobile.category?.code,
                 categoryName: mobile.category?.name,
                 isPairFishing: mobile.pairFishing ?? canonical.pairFishing

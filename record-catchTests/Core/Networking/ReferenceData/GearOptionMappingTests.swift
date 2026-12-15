@@ -96,6 +96,21 @@ final class GearOptionMappingTests: XCTestCase {
         XCTAssertEqual(gear.referenceId, "guid-1")
     }
 
+    /// Regression test: confirmed against the Catch Recording Service's own source
+    /// (`gears-client.js`'s `getGearById`, which always queries `view=mobile`) that re-resolving a
+    /// submitted gear only ever matches against the **mobile** view's own id namespace. The
+    /// canonical and mobile responses are two independent requests joined only by `code`
+    /// (`RemoteReferenceDataClient.fetchGears()`), never by `id`, so their `id` values are not
+    /// guaranteed to agree — `referenceId` must be `mobile.id`, never `canonical.id`.
+    func test_make_mapsReferenceIdToTheMobileViewID_neverTheCanonicalViewID_whenTheyDiffer() throws {
+        let canonical = makeCanonical(id: "canonical-guid-1", code: "TBB")
+        let mobile = makeMobile(id: "mobile-guid-1", code: "TBB")
+
+        let gear = try GearOption.make(canonical: canonical, mobile: mobile, measurementsById: [:])
+
+        XCTAssertEqual(gear.referenceId, "mobile-guid-1")
+    }
+
     func test_make_mapsCategoryAndPairFishing_fromTheMobileRecord() throws {
         let canonical = makeCanonical(pairFishing: false)
         let mobile = makeMobile(

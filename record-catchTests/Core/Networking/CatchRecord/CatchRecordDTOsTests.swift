@@ -205,6 +205,61 @@ final class CatchRecordDTOsTests: XCTestCase {
         XCTAssertFalse(response.submissionEligible)
     }
 
+    /// Regression test: confirmed against the Catch Recording Service's own source
+    /// (`create-draft-catch-record.js`'s `buildNewDraft`) that a freshly-created draft is persisted
+    /// with a genuinely empty `trip: {}` until the trip section has been saved at least once — not a
+    /// malformed response. Decoding this must succeed (every `TripDTO` field `nil`), not throw
+    /// `DecodingError.keyNotFound`, since `CatchRecordSubmissionCoordinator.resolveConflict(localID:
+    /// serverID:)` retrieves exactly this shape on a retry against an earlier, incomplete attempt.
+    func test_retrieveCatchRecordResponseDTO_decodesEmptyTrip_forADraftWithNoTripSectionSavedYet() throws {
+        let json = Data("""
+        {
+          "schemaVersion": 1,
+          "id": "cr-1",
+          "catchRecordReference": "A12345-11112026-100000",
+          "ownerUserId": "owner-1",
+          "status": "DRAFT",
+          "version": 1,
+          "numberOfSubmissions": 0,
+          "hasUnsubmittedChanges": false,
+          "vessel": { "id": "v1", "rssSnapshot": "A12345", "nameSnapshot": "ACHILLES", "externalMarkSnapshot": "AH1" },
+          "trip": {},
+          "pairFishing": { "enabled": false, "pairVessel": null, "pairSkipperName": null },
+          "gears": [],
+          "speciesNotLanded": [],
+          "artifacts": [],
+          "createdAt": "2026-11-11T09:00:00Z",
+          "createdBy": "owner-1",
+          "updatedAt": "2026-11-11T09:00:00Z",
+          "updatedBy": "owner-1",
+          "submittedAt": null,
+          "submittedBy": null,
+          "completedAt": null,
+          "completedBy": null,
+          "displayStatus": "Draft",
+          "sectionCompletion": { "trip": false, "pairFishing": true, "gears": false },
+          "completedSections": ["pairFishing"],
+          "incompleteSections": ["trip", "gears"],
+          "progress": {
+            "hasUnsubmittedChanges": false,
+            "numberOfSubmissions": 0,
+            "incompleteGearAssociationIds": [],
+            "currentIncompleteGearAssociationId": null,
+            "allGearsComplete": false
+          },
+          "submissionEligible": false
+        }
+        """.utf8)
+
+        let response = try makeDecoder().decode(RetrieveCatchRecordResponseDTO.self, from: json)
+
+        XCTAssertEqual(response.record.id, "cr-1")
+        XCTAssertEqual(response.record.status, .draft)
+        XCTAssertNil(response.record.trip.startedAndFinishedToday)
+        XCTAssertNil(response.record.trip.dateStarted)
+        XCTAssertNil(response.record.trip.departurePort)
+    }
+
     func test_decoder_throws_forUnknownStatusValue() {
         let json = Data(#"{"value":"NOT_A_REAL_STATUS"}"#.utf8)
         struct Wrapper: Decodable { let value: PersistedCatchRecordStatus }

@@ -48,10 +48,22 @@ actor ReferenceDataSyncService {
 
     /// This app's current payload-format version for every dataset this service persists (see
     /// `ReferenceDatasetStateEntity.payloadFormatVersion`). Bump this whenever a domain type's
-    /// `Codable` shape changes in a way that isn't safely forward/backward compatible — this
-    /// connector does not support schema migrations (ADR-0024 "No migrations"), so a bump simply
-    /// forces every device to refetch once, which is cheap and correct for these small datasets.
-    static let payloadFormatVersion = 1
+    /// `Codable` shape changes in a way that isn't safely forward/backward compatible, **or**
+    /// whenever a previously-synced dataset's *mapped values* were wrong in a way that only a
+    /// refetch can correct — this connector does not support schema migrations (ADR-0024 "No
+    /// migrations"), so a bump simply forces every device to refetch once, which is cheap and
+    /// correct for these small datasets.
+    ///
+    /// Bumped 1 → 2 (2026-12, ADR-0028 addendum "Gear reference id fix, take two"): any device that
+    /// synced `gears` before `GearOption.make`'s `referenceId: mobile.id` fix landed has the wrong,
+    /// `canonical.id`-based value baked into its persisted `gears` rows — and, since the backend's
+    /// `gears` manifest entry (version/collectionId/itemCount) hadn't itself changed, every sync
+    /// since kept deciding "nothing changed, skip the refetch" (`unchanged(_:matches:)`), so the
+    /// fix could never take effect on an already-synced device no matter how many times the mapping
+    /// code itself was corrected and rebuilt. `CachedGearReferenceResolver` reads whatever is
+    /// *currently persisted*, so a stale cache silently defeated it too. This bump is the only way
+    /// to force every such device to refetch once and pick up the corrected mapping.
+    static let payloadFormatVersion = 2
 
     private let client: ReferenceDataFetching
     private let store: ReferenceDataStore
@@ -69,25 +81,17 @@ actor ReferenceDataSyncService {
         (try? await store.hasAnyData()) ?? false
     }
 
-    /// Whether every dataset in `kinds` already has enough synced state to count as ready — used
-    /// by the coordinator to gate the move from sign-in/unlock to Home on the datasets a picker
-    /// actually needs (see ADR-0024 "Data before Home"). For every kind except `.vessels`, "ready"
-    /// means at least one **item** is persisted. `.vessels` only needs to have been **downloaded
-    /// at least once** (`store.state(for:)` is non-`nil`) — a per-user vessel list can legitimately
-    /// be empty (a fisher with no vessels linked to their account yet), and that must never block
-    /// Home (ADR-0024 "Vessels" amendment/ADR-0028).
+    /// Whether every dataset in `kinds` already has at least one **item** persisted — used by the
+    /// coordinator to gate the move from sign-in/unlock to Home on the datasets a picker actually
+    /// needs (see ADR-0024 "Data before Home"). `ReferenceDataSyncCoordinator.requiredKinds`
+    /// deliberately never includes `.vessels` here (ADR-0028 addendum "vessels must never gate
+    /// Home") — a per-user vessel list can legitimately be empty, or its sync can legitimately fail
+    /// validation (e.g. a manifest/actual `itemCount` mismatch), and neither must ever block Home.
     func hasData(for kinds: [ReferenceDataKind]) async -> Bool {
-        for kind in kinds where !(await isReady(kind)) {
+        for kind in kinds where !((try? await store.hasData(for: kind)) == true) {
             return false
         }
         return true
-    }
-
-    private func isReady(_ kind: ReferenceDataKind) async -> Bool {
-        if kind == .vessels {
-            return (try? await store.state(for: kind)) != nil
-        }
-        return (try? await store.hasData(for: kind)) == true
     }
 
     /// Fetches the manifest, then fetches+validates+persists every changed dataset concurrently —

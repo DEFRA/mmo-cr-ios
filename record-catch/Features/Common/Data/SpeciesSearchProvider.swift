@@ -32,6 +32,14 @@ nonisolated struct StubSpeciesSearchProvider: SpeciesSearchProviding {
         self.species = names.map(SpeciesOption.init(name:))
     }
 
+    /// Convenience for tests that need a real, non-name-derived `id` on each option (e.g. to
+    /// prove a caller preserves the reference-data id rather than fabricating one from the
+    /// name — see `AddSpeciesViewModelTests`).
+    init(minimumCharacters: Int = 2, species: [SpeciesOption]) {
+        self.minimumCharacters = minimumCharacters
+        self.species = species
+    }
+
     /// The stubbed species list for this phase, sourced from the FAO species reference list
     /// (`"<Title> (<FAOCode>)"`), sorted alphabetically by title.
     static let defaultNames = [

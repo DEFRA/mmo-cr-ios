@@ -2,16 +2,16 @@
 //  CatchRecordReference.swift
 //  record-catch
 //
-//  Client-generated catch record reference (ADR-0026): created once, locally, the moment a user
-//  confirms their vessel on the Select vessel screen — not server-assigned. Format:
-//  `{RSS}-{DDMMYYYY}-{HHMMSS}`, e.g. `A12345-27072026-150815`.
-//
-//  ⚠️ The Catch Recording Service's `CreateDraftCatchRecordPayload.catchRecordReference` field
-//  currently validates references against `^GBR-[A-Z0-9]+-\d{6}-\d{6}$` (a 2-digit year, "GBR"
-//  prefix) — this generator deliberately does **not** match that pattern (see ADR-0026). Sending
-//  this reference to `POST /v1/catch-records` will be rejected by the service with `422`/`400`
-//  until the backend team updates their validation to accept this format. See
-//  `CatchRecordServicesFactory`/ADR-0025 for how that dependency is tracked.
+//  Client-generated catch record reference (ADR-0026, amended 2026-12): created once, locally, the
+//  moment a user confirms their vessel on the Select vessel screen — not server-assigned. Format:
+//  `GBR-{RSS}-{DDMMYY}-{HHMMSS}`, e.g. `GBR-A12345-270726-150815` — matching the Catch Recording
+//  Service's own required `catchRecordReference` validation pattern
+//  `^GBR-[A-Z0-9]+-\d{6}-\d{6}$` (confirmed in
+//  `docs/api/catch-recording-service-openapi.yaml`), so a client-generated reference is accepted by
+//  `POST /v1/catch-records` rather than rejected with `400 INVALID_REQUEST`. This generator
+//  originally produced a 4-digit-year, no-prefix format that never matched the service's pattern
+//  (ADR-0026's original decision); that decision is superseded by the 2026-12 amendment below,
+//  which generates the service's own shape directly instead.
 //
 
 import Foundation
@@ -54,13 +54,16 @@ nonisolated struct CatchRecordReferenceGenerator: Sendable {
         self.now = now
     }
 
-    /// Generates `{RSS}-{DDMMYYYY}-{HHMMSS}` for `rssNumber` at the current instant (`now()`).
+    /// Generates `GBR-{RSS}-{DDMMYY}-{HHMMSS}` for `rssNumber` at the current instant (`now()`) —
+    /// matching the Catch Recording Service's own required `catchRecordReference` validation
+    /// pattern (see the file-level comment above), so a submission sends a client-chosen reference
+    /// the service actually accepts.
     ///
     /// - Parameter rssNumber: The vessel's RSS/registration number (see `VesselOption.rssNumber`).
     ///   Uppercased before validation/use, so a lowercase source value is accepted.
     /// - Throws: `GenerationError.invalidRSSNumber` if, once trimmed and uppercased, `rssNumber` is
     ///   empty or contains any character outside `A–Z0–9`.
-    /// - Returns: The generated reference, e.g. `"A12345-27072026-150815"`.
+    /// - Returns: The generated reference, e.g. `"GBR-A12345-270726-150815"`.
     func generate(rssNumber: String) throws -> String {
         let normalised = rssNumber.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard Self.isValidRSSNumber(normalised) else {
@@ -85,14 +88,31 @@ nonisolated struct CatchRecordReferenceGenerator: Sendable {
             throw GenerationError.invalidRSSNumber(rssNumber)
         }
 
-        let datePart = String(format: "%02d%02d%04d", day, month, year)
+        // Two-digit year (`year % 100`), matching the service's own `\d{6}` date segment — the
+        // service's documented format uses a 2-digit year, unlike this generator's pre-amendment
+        // 4-digit-year output (see the file-level comment above).
+        let datePart = String(format: "%02d%02d%02d", day, month, year % 100)
         let timePart = String(format: "%02d%02d%02d", hour, minute, second)
-        return "\(normalised)-\(datePart)-\(timePart)"
+        return "GBR-\(normalised)-\(datePart)-\(timePart)"
     }
 
     /// Non-empty, `A–Z`/`0–9` only (after uppercasing) — the only shape this generator ever
     /// produces for the RSS segment of a reference.
     static func isValidRSSNumber(_ value: String) -> Bool {
         !value.isEmpty && value.allSatisfy { $0.isASCII && ($0.isNumber || ($0.isLetter && $0.isUppercase)) }
+    }
+
+    /// Whether `reference` matches the Catch Recording Service's own required shape for a
+    /// client-supplied `catchRecordReference` — `^GBR-[A-Z0-9]+-\d{6}-\d{6}$` (see the file-level
+    /// comment above). `generate(rssNumber:)` always produces a reference matching this pattern;
+    /// this predicate exists as a defensive guard for `CatchRecordSubmissionCoordinator`, which
+    /// uses it before forwarding a reference to `createDraft` — in particular so a draft whose
+    /// `catchRecordReference` was generated and persisted **before** the 2026-12 format change
+    /// (the old `{RSS}-{DDMMYYYY}-{HHMMSS}` shape, no `GBR` prefix, 4-digit year) never reaches the
+    /// service with a reference it is guaranteed to reject; the service auto-generates its own
+    /// canonical reference instead for that one case (documented as optional,
+    /// "auto-generated when omitted", in the service's OpenAPI spec).
+    static func matchesServicePattern(_ reference: String) -> Bool {
+        reference.range(of: #"^GBR-[A-Z0-9]+-\d{6}-\d{6}$"#, options: .regularExpression) != nil
     }
 }

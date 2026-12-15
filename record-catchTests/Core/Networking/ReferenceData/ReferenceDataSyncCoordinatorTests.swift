@@ -277,9 +277,9 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     }
 
     /// A per-user vessel list can legitimately be empty (a fisher with no vessels linked to their
-    /// account yet) — that must never permanently block Home, unlike ports/species/gears which
-    /// must each have at least one item (see `ReferenceDataSyncService.hasData(for:)`'s per-kind
-    /// rule, ADR-0024 "Vessels" amendment/ADR-0028).
+    /// account yet) — that must never block Home, unlike ports/species/gears which must each have
+    /// at least one item (see `ReferenceDataSyncService.hasData(for:)`'s per-kind rule, ADR-0024
+    /// "Vessels" amendment/ADR-0028).
     func test_hasRequiredData_isTrue_whenVesselsDownloadedButEmpty() async throws {
         let (sut, client) = try makeSUT()
         client.vesselsToReturn = []
@@ -291,9 +291,49 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         XCTAssertTrue(result)
     }
 
-    func test_requiredKinds_includesVessels() {
-        XCTAssertTrue(ReferenceDataSyncCoordinator.requiredKinds.contains(.vessels))
+    /// Reproduces the real-world bug this regression test guards against: a vessels sync that
+    /// *fails validation* (e.g. the manifest's advertised `itemCount` not matching the actual
+    /// per-user fetch — `ReferenceDataValidationError.itemCountMismatch`) must still never block
+    /// Home, even though ports/species/gears succeeded (ADR-0028 addendum "vessels must never gate
+    /// Home"). Previously `.vessels` was in `requiredKinds` with a "synced at least once" exception
+    /// that only covered a *successful* empty-array sync — a genuine validation failure never
+    /// persisted a state row, so `hasRequiredData()` stayed permanently `false` and trapped a
+    /// signed-in user on the "Downloading data" screen forever.
+    func test_hasRequiredData_isTrue_whenVesselsSyncFailsValidation_withItemCountMismatch() async throws {
+        let (sut, client) = try makeSUT()
+        client.manifestResult = .success(ReferenceDataManifest(
+            manifestId: "00000000-0000-4000-8000-000000000001",
+            version: "v1",
+            datasets: [
+                ReferenceDataManifestEntry(
+                    dataset: "vessels",
+                    collectionId: "c1",
+                    version: "v1",
+                    schemaVersion: "1",
+                    format: "json",
+                    itemCount: 3,
+                    lastModified: "2026-12-01T00:00:00Z",
+                    url: ""
+                )
+            ]
+        ))
+        client.vesselsToReturn = [VesselOption(id: "1", name: "ACHILLES"), VesselOption(id: "2", name: "HMS Pinafore")]
+        sut.notifyReachedHome()
+        await waitUntil { sut.status == .idle && client.fetchManifestCallCount > 0 }
+
+        let result = await sut.hasRequiredData()
+
+        XCTAssertTrue(result)
     }
+
+    /// `.vessels` must never gate Home at all — not even via the old "synced at least once"
+    /// exception — since a vessels sync can legitimately fail validation and Home itself never
+    /// reads vessels data (see `requiredKinds`'s doc comment, ADR-0028 addendum "vessels must never
+    /// gate Home").
+    func test_requiredKinds_excludesVessels() {
+        XCTAssertFalse(ReferenceDataSyncCoordinator.requiredKinds.contains(.vessels))
+    }
+
 
     // MARK: prepareRequiredData(timeout:) (ADR-0024 "Data before Home")
 

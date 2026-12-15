@@ -54,20 +54,22 @@ nonisolated enum ReferenceDataValidator {
     /// The `vessels`-specific counterpart to `validateItemCount(dataset:itemCount:manifestEntry:)`:
     /// a per-user vessel list can legitimately be **empty** (a fisher with no vessels linked to
     /// their account yet — see ADR-0024 "Vessels" amendment/ADR-0028), so this deliberately skips
-    /// the `itemCount > 0` rejection every other dataset applies. Still checks the fetched count
-    /// against the manifest's own `itemCount`, when one was supplied, so a genuine fetch
-    /// truncation (not an intentionally-empty account) is still caught.
+    /// the `itemCount > 0` rejection every other dataset applies.
+    ///
+    /// The manifest-vs-actual `itemCount` cross-check is **temporarily disabled** (2026-12 —
+    /// ADR-0028 addendum "vessels must never gate Home"): the live backend has been observed
+    /// advertising a manifest `itemCount` that doesn't match the per-user vessels fetch (e.g.
+    /// `expected: 3, actual: 2`), which previously failed the whole vessels sync and — combined
+    /// with `ReferenceDataSyncCoordinator`'s now-removed "synced at least once" gate — could leave
+    /// a device with no vessels data at all. Until the backend's manifest/actual count agree
+    /// reliably, this check is a no-op; **do not re-enable without confirming with the Catch
+    /// Recording Service/Reference Data Service team that the mismatch is fixed server-side**, and
+    /// remove this comment when it is.
     static func validateVesselItemCount(
-        itemCount: Int,
-        manifestEntry: ReferenceDataManifestEntry?
-    ) throws {
-        guard let expected = manifestEntry?.itemCount else { return }
-        guard expected == itemCount else {
-            throw ReferenceDataValidationError.itemCountMismatch(
-                dataset: "vessels", expected: expected, actual: itemCount
-            )
-        }
-    }
+        itemCount _: Int,
+        manifestEntry _: ReferenceDataManifestEntry?
+    ) throws {}
+
 
     /// Rejects a dataset containing two items with the same identifier.
     static func validateUniqueIdentifiers(dataset: String, identifiers: [String]) throws {

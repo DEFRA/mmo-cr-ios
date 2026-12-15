@@ -30,12 +30,20 @@ final class ReferenceDataSyncCoordinator: ReferenceDataSyncStatusObserving {
     /// Minimum time between two non-bypassing sync attempts (see ADR-0024 "Triggers").
     static let throttleInterval: TimeInterval = 15 * 60
 
-    /// Datasets that must have at least one synced *attempt* before Home can be shown (see
-    /// ADR-0024 "Data before Home"). Ports/species/gears must additionally have at least one
-    /// *item* (see `ReferenceDataSyncService.hasData(for:)`'s per-kind rule) — vessels only need to
-    /// have been downloaded at least once, since a per-user vessel list legitimately can be empty
-    /// (see ADR-0024 "Vessels" amendment/ADR-0028) and must not block Home for that user.
-    static let requiredKinds: [ReferenceDataKind] = [.ports, .species, .gears, .vessels]
+    /// Datasets that must each have at least one synced *item* before Home can be shown (see
+    /// ADR-0024 "Data before Home", `ReferenceDataSyncService.hasData(for:)`).
+    ///
+    /// **`.vessels` is deliberately excluded** (ADR-0028 addendum "vessels must never gate Home")
+    /// — not only can a per-user vessel list legitimately be empty (a fisher with no vessels linked
+    /// to their account yet), a vessels sync can also legitimately *fail validation* (e.g. the
+    /// manifest's advertised `itemCount` racing ahead of/behind the actual per-user fetch —
+    /// `ReferenceDataValidationError.itemCountMismatch`) without that ever being a reason to block
+    /// sign-in: Home itself never reads vessels, only the vessel picker deep inside the
+    /// catch-recording journey does, and that screen already has its own synced/empty/stale states.
+    /// Gating Home on `.vessels` previously meant a transient or data-side vessels inconsistency —
+    /// which may never resolve for that user/session — could trap a signed-in user on the "Downloading
+    /// data" / failed-retry screen forever, unable to reach Home at all.
+    static let requiredKinds: [ReferenceDataKind] = [.ports, .species, .gears]
 
     private(set) var status: ReferenceDataSyncStatus = .idle
 
@@ -104,7 +112,7 @@ final class ReferenceDataSyncCoordinator: ReferenceDataSyncStatusObserving {
     }
 
     /// Whether every dataset in `requiredKinds` already has at least one synced item on this
-    /// device.
+    /// device. Never checks `.vessels` — see `requiredKinds`'s doc comment.
     func hasRequiredData() async -> Bool {
         await service.hasData(for: Self.requiredKinds)
     }

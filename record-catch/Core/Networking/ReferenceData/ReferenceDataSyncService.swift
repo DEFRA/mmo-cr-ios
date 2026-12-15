@@ -88,7 +88,7 @@ actor ReferenceDataSyncService {
     /// Home") — a per-user vessel list can legitimately be empty, or its sync can legitimately fail
     /// validation (e.g. a manifest/actual `itemCount` mismatch), and neither must ever block Home.
     func hasData(for kinds: [ReferenceDataKind]) async -> Bool {
-        for kind in kinds where !((try? await store.hasData(for: kind)) == true) {
+        for kind in kinds where (try? await store.hasData(for: kind)) != true {
             return false
         }
         return true

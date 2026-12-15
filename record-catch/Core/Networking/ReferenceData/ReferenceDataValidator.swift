@@ -68,7 +68,11 @@ nonisolated enum ReferenceDataValidator {
     static func validateVesselItemCount(
         itemCount _: Int,
         manifestEntry _: ReferenceDataManifestEntry?
-    ) throws {}
+    ) throws {
+        // Intentionally a no-op — see doc comment above (ADR-0028 addendum "vessels must never
+        // gate Home"). Do not re-enable without confirming the manifest/actual count mismatch is
+        // fixed server-side.
+    }
 
 
     /// Rejects a dataset containing two items with the same identifier.

@@ -14,37 +14,40 @@ final class BiometricReentryPolicyTests: XCTestCase {
             availability: .available(.faceID),
             secretExists: true
         )
-        XCTAssertEqual(result, .fallToSignIn(.noLocalSession))
+        XCTAssertEqual(result, .fallToSignIn)
     }
 
-    func test_offer_whenPreferenceDisabled_fallsToSignIn() {
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): opting out must never force a re-sign-in for an otherwise-valid session — the
+    /// app resumes straight through instead.
+    func test_offer_whenPreferenceDisabled_resumesWithoutBiometrics() {
         let result = BiometricReentryPolicy.offer(
             hasLocalSession: true,
             preferenceEnabled: false,
             availability: .available(.faceID),
             secretExists: true
         )
-        XCTAssertEqual(result, .fallToSignIn(.preferenceDisabled))
+        XCTAssertEqual(result, .resumeWithoutBiometrics(.preferenceDisabled))
     }
 
-    func test_offer_whenBiometryUnavailable_fallsToSignIn() {
+    func test_offer_whenBiometryUnavailable_resumesWithoutBiometrics() {
         let result = BiometricReentryPolicy.offer(
             hasLocalSession: true,
             preferenceEnabled: true,
             availability: .unavailable(.noBiometryEnrolled),
             secretExists: true
         )
-        XCTAssertEqual(result, .fallToSignIn(.biometryUnavailable))
+        XCTAssertEqual(result, .resumeWithoutBiometrics(.biometryUnavailable))
     }
 
-    func test_offer_whenSecretNotProvisioned_fallsToSignIn() {
+    func test_offer_whenSecretNotProvisioned_resumesWithoutBiometrics() {
         let result = BiometricReentryPolicy.offer(
             hasLocalSession: true,
             preferenceEnabled: true,
             availability: .available(.faceID),
             secretExists: false
         )
-        XCTAssertEqual(result, .fallToSignIn(.secretNotProvisioned))
+        XCTAssertEqual(result, .resumeWithoutBiometrics(.secretNotProvisioned))
     }
 
     func test_offer_whenEverythingEligible_offersReentry() {
@@ -66,7 +69,7 @@ final class BiometricReentryPolicyTests: XCTestCase {
             availability: .unavailable(.notSupportedOnDevice),
             secretExists: false
         )
-        XCTAssertEqual(result, .fallToSignIn(.noLocalSession))
+        XCTAssertEqual(result, .fallToSignIn)
     }
 
     // MARK: - nextState(afterEvaluation:)

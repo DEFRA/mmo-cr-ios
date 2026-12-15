@@ -9,11 +9,11 @@ struct PaginationControls: View {
     let state: PaginationState
     /// No-op default: previews and any caller that only renders (no interaction wired up) can
     /// omit this entirely; real call sites always supply their own handler.
-    var onSelectPage: (Int) -> Void = { _ in }
+    var onSelectPage: (Int) -> Void = { _ in /* no-op default — see doc comment above */ }
     /// No-op default: see `onSelectPage` above.
-    var onPrevious: () -> Void = {}
+    var onPrevious: () -> Void = { /* no-op default — see doc comment above */ }
     /// No-op default: see `onSelectPage` above.
-    var onNext: () -> Void = {}
+    var onNext: () -> Void = { /* no-op default — see doc comment above */ }
 
     @Environment(AppLanguageStore.self) private var languageStore
 

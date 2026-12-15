@@ -82,12 +82,16 @@ final class AppLockUITests: XCTestCase {
     }
 
     @MainActor
-    func test_ineligibleReentry_skipsAppLock_showsSignInDirectly() {
-        // No biometrics enrolled + preference off + no secret provisioned: the app must never
-        // show a stuck/broken app-lock screen — it should go straight to sign-in (ADR-0009 §1).
+    func test_ineligibleReentry_skipsAppLock_resumesToHomeDirectly() {
+        // No biometrics enrolled + preference off + no secret provisioned, but a valid session:
+        // biometric re-entry is an optional extra layer of security (ADR-0009 addendum,
+        // 2026-12), so its absence must never force the user back through sign-in — the app
+        // should never show a stuck/broken app-lock screen, and it must resume straight to Home
+        // rather than demanding credentials again for an already-valid session.
         let app = launch("-uiTestAppLockFallback")
 
-        XCTAssertTrue(app.staticTexts[ID.signInHeading].waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, ID.homeCreateRecord).waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts[ID.heading].exists, "App-lock screen should not appear when re-entry isn't eligible")
+        XCTAssertFalse(app.staticTexts[ID.signInHeading].exists, "A valid session must never be forced back to sign-in just because the optional biometric gate isn't active")
     }
 }

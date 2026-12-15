@@ -59,22 +59,40 @@ final class AppLockViewModelTests: XCTestCase {
         XCTAssertTrue(fallbackCalled)
     }
 
-    func test_evaluateOffer_whenPreferenceDisabled_fallsBackToSignIn() {
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): opting out must never bounce a valid session to sign-in — it resumes straight
+    /// through instead.
+    func test_evaluateOffer_whenPreferenceDisabled_resumesWithoutBiometrics() {
         let sut = makeSut(preferenceStore: InMemoryBiometricPreferenceStore(initialValue: false))
+        var unlockedCalled = false
+        sut.onUnlocked = { unlockedCalled = true }
+
         sut.evaluateOffer()
-        XCTAssertEqual(sut.state, .fallbackToSignIn)
+
+        XCTAssertEqual(sut.state, .unlocked)
+        XCTAssertTrue(unlockedCalled)
     }
 
-    func test_evaluateOffer_whenBiometryUnavailable_fallsBackToSignIn() {
+    func test_evaluateOffer_whenBiometryUnavailable_resumesWithoutBiometrics() {
         let sut = makeSut(biometricAuthenticator: FakeBiometricAuthenticator(availability: .unavailable(.noBiometryEnrolled)))
+        var unlockedCalled = false
+        sut.onUnlocked = { unlockedCalled = true }
+
         sut.evaluateOffer()
-        XCTAssertEqual(sut.state, .fallbackToSignIn)
+
+        XCTAssertEqual(sut.state, .unlocked)
+        XCTAssertTrue(unlockedCalled)
     }
 
-    func test_evaluateOffer_whenSecretNotProvisioned_fallsBackToSignIn() {
+    func test_evaluateOffer_whenSecretNotProvisioned_resumesWithoutBiometrics() {
         let sut = makeSut(secretStore: InMemoryReentrySecretStore(exists: false))
+        var unlockedCalled = false
+        sut.onUnlocked = { unlockedCalled = true }
+
         sut.evaluateOffer()
-        XCTAssertEqual(sut.state, .fallbackToSignIn)
+
+        XCTAssertEqual(sut.state, .unlocked)
+        XCTAssertTrue(unlockedCalled)
     }
 
     // MARK: - authenticate()

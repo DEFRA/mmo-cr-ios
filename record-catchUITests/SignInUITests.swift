@@ -96,6 +96,18 @@ final class SignInUITests: XCTestCase {
         app.launchArguments += ["-uiTestAuthStub"]
         app.launch()
 
+        // This is the only test in this file that completes a real sign-in, which persists a real
+        // session marker in the Keychain (only the authenticator is faked — see `-uiTestAuthStub`'s
+        // doc comment). Scrub it once the test's own assertions are done, via a fresh launch with
+        // `-uiTestResetSession`, so it never leaks into a later test's bare `app.launch()` in the
+        // same simulator run (ADR-0009 addendum, 2026-12 — a valid session now correctly resumes
+        // rather than being masked by the biometric-preference-disabled bug this used to rely on).
+        addTeardownBlock {
+            let cleanupApp = XCUIApplication()
+            cleanupApp.launchArguments += ["-uiTestResetSession"]
+            cleanupApp.launch()
+        }
+
         // Type a valid-shaped email + password to demonstrate the form still
         // accepts input, but the sign-in bypass ignores it either way.
         let email = app.textFields.firstMatch

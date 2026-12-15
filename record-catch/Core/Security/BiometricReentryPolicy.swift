@@ -9,14 +9,27 @@
 
 import Foundation
 
-/// Whether the app should offer biometric re-entry, or go straight to the sign-in form.
+/// Whether the app should offer biometric re-entry, resume a valid session straight through with
+/// no extra gate (biometric re-entry is an **optional additional layer of security that the user
+/// opts in to** — ADR-0009 addendum, 2026-12; it is never a requirement to keep an already-valid
+/// session alive), or require a full sign-in because there is genuinely no valid session to
+/// resume.
 enum BiometricReentryOffer: Sendable, Equatable {
+    /// Offer the biometric lock screen — the user has opted in and biometrics are currently usable.
     case offer
-    case fallToSignIn(BiometricReentryFallbackReason)
+    /// A valid local session exists but the biometric gate isn't active (opted out, biometrics
+    /// unavailable, or the re-entry secret isn't provisioned) — resume straight into the app with
+    /// no extra prompt. This is **not** a failure: the gate is optional, so its absence must never
+    /// force a re-sign-in for an otherwise-valid session (ADR-0009 addendum, 2026-12).
+    case resumeWithoutBiometrics(BiometricReentrySkipReason)
+    /// No valid local session exists at all — a full sign-in is required.
+    case fallToSignIn
 }
 
-enum BiometricReentryFallbackReason: Sendable, Equatable {
-    case noLocalSession
+/// Why the biometric gate itself isn't active, when a valid session is nonetheless being resumed
+/// without it (`BiometricReentryOffer.resumeWithoutBiometrics`). Informational only — never shown
+/// to the user and never a reason to require sign-in.
+enum BiometricReentrySkipReason: Sendable, Equatable {
     case preferenceDisabled
     case biometryUnavailable
     case secretNotProvisioned
@@ -42,18 +55,20 @@ enum AppLockFailureMessage: Sendable, Equatable {
 
 nonisolated enum BiometricReentryPolicy {
 
-    /// Decides whether to show the app-lock (biometric re-entry) screen or go straight to the
-    /// sign-in form, given the current local state. Order of checks matches ADR-0009 §1/§8.
+    /// Decides whether to show the app-lock (biometric re-entry) screen, resume a valid session
+    /// straight through (biometrics are an optional extra layer — ADR-0009 addendum, 2026-12), or
+    /// require sign-in because there is no valid session at all. Order of checks matches
+    /// ADR-0009 §1/§8.
     static func offer(
         hasLocalSession: Bool,
         preferenceEnabled: Bool,
         availability: BiometricAvailability,
         secretExists: Bool
     ) -> BiometricReentryOffer {
-        guard hasLocalSession else { return .fallToSignIn(.noLocalSession) }
-        guard preferenceEnabled else { return .fallToSignIn(.preferenceDisabled) }
-        guard case .available = availability else { return .fallToSignIn(.biometryUnavailable) }
-        guard secretExists else { return .fallToSignIn(.secretNotProvisioned) }
+        guard hasLocalSession else { return .fallToSignIn }
+        guard preferenceEnabled else { return .resumeWithoutBiometrics(.preferenceDisabled) }
+        guard case .available = availability else { return .resumeWithoutBiometrics(.biometryUnavailable) }
+        guard secretExists else { return .resumeWithoutBiometrics(.secretNotProvisioned) }
         return .offer
     }
 

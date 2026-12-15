@@ -81,34 +81,51 @@ final class RootSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(sut.phase, .appLock)
     }
 
-    func test_initialPhase_isSignIn_whenSessionButBiometricUnavailable() {
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): a valid session resumes straight through to data preparation/home, not sign-in,
+    /// whenever biometrics simply aren't active. This is the regression test for "quitting and
+    /// reopening the app forces sign-in again even though the session is still valid".
+    func test_initialPhase_isPreparingData_whenSessionButBiometricUnavailable() {
         let sut = makeSut(
             biometricAuthenticator: FakeBiometricAuthenticator(availability: .unavailable(.noBiometryEnrolled)),
             sessionStore: InMemoryLocalSessionStore(hasSession: true),
             secretStore: InMemoryReentrySecretStore(exists: false),
             preferenceStore: InMemoryBiometricPreferenceStore(initialValue: false)
         )
-        XCTAssertEqual(sut.phase, .signIn)
+        XCTAssertEqual(sut.phase, .preparingData)
     }
 
-    func test_initialPhase_isSignIn_whenSessionButPreferenceDisabled() {
+    func test_initialPhase_isPreparingData_whenSessionButPreferenceDisabled() {
         let sut = makeSut(
             biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
             sessionStore: InMemoryLocalSessionStore(hasSession: true),
             secretStore: InMemoryReentrySecretStore(exists: true),
             preferenceStore: InMemoryBiometricPreferenceStore(initialValue: false)
         )
-        XCTAssertEqual(sut.phase, .signIn)
+        XCTAssertEqual(sut.phase, .preparingData)
     }
 
-    func test_initialPhase_isSignIn_whenSessionButNoSecretProvisioned() {
+    func test_initialPhase_isPreparingData_whenSessionButNoSecretProvisioned() {
         let sut = makeSut(
             biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
             sessionStore: InMemoryLocalSessionStore(hasSession: true),
             secretStore: InMemoryReentrySecretStore(exists: false),
             preferenceStore: InMemoryBiometricPreferenceStore(initialValue: true)
         )
-        XCTAssertEqual(sut.phase, .signIn)
+        XCTAssertEqual(sut.phase, .preparingData)
+    }
+
+    /// Mirrors the three tests above, but for a `-uiTest*` launch: resuming without biometrics
+    /// skips `.preparingData` straight to `.home`, same as `handleSignIn`/`onUnlocked` already do.
+    func test_initialPhase_isHome_whenSessionButPreferenceDisabled_andUITesting() {
+        let sut = makeSut(
+            biometricAuthenticator: FakeBiometricAuthenticator(availability: .available(.faceID)),
+            sessionStore: InMemoryLocalSessionStore(hasSession: true),
+            secretStore: InMemoryReentrySecretStore(exists: true),
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: false),
+            isUITesting: true
+        )
+        XCTAssertEqual(sut.phase, .home)
     }
 
     // MARK: - Offline grace period (ADR-0022 §5)
@@ -288,7 +305,29 @@ final class RootSessionCoordinatorTests: XCTestCase {
         try? sessionStore.beginSession()
         sut.refreshPhase()
 
-        XCTAssertEqual(sut.phase, .signIn) // biometrics still not eligible by default fakes above
+        // Biometrics aren't eligible with the default fakes above, but the session itself is now
+        // valid — resumes to `.preparingData`, not back to `.signIn` (ADR-0009 addendum, 2026-12).
+        XCTAssertEqual(sut.phase, .preparingData)
+    }
+
+    /// Regression test: once a non-biometric session has reached `.home`, backgrounding and
+    /// returning to the foreground must not bounce the user back through `.preparingData` —
+    /// there is nothing to re-lock or re-prepare for a session that was never biometric-gated.
+    func test_refreshPhase_staysOnHome_forValidNonBiometricSession() {
+        let sessionStore = InMemoryLocalSessionStore(hasSession: true)
+        let verificationStore = InMemorySessionVerificationStore(storedDate: .now)
+        let sut = makeSut(
+            sessionStore: sessionStore,
+            preferenceStore: InMemoryBiometricPreferenceStore(initialValue: false),
+            verificationStore: verificationStore
+        )
+        XCTAssertEqual(sut.phase, .preparingData)
+        sut.completeDataPreparation()
+        XCTAssertEqual(sut.phase, .home)
+
+        sut.refreshPhase()
+
+        XCTAssertEqual(sut.phase, .home)
     }
 
     // MARK: - verifySessionInBackground()
@@ -534,10 +573,13 @@ final class RootSessionCoordinatorTests: XCTestCase {
     }
 
     func test_make_usesFakeAppLockFallbackDependencies_whenFlagPresent() {
+        // Biometrics unavailable no longer forces sign-in for a valid session (ADR-0009 addendum,
+        // 2026-12) — this `-uiTest*` fixture resumes straight to `.home`, same as any other
+        // UI-testing launch that skips `.preparingData`.
         let sut = RootSessionCoordinator.make(
             launchArguments: LaunchArguments(raw: [LaunchArguments.Flag.appLockFallback.rawValue])
         )
-        XCTAssertEqual(sut.phase, .signIn)
+        XCTAssertEqual(sut.phase, .home)
     }
 
     func test_make_resetsBiometricPreference_forManageAccountUITest() {

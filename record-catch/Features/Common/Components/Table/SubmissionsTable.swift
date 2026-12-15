@@ -141,7 +141,7 @@ struct SubmissionsTable: View {
         viewSubmissionFormat: String = "View submission for %@",
         // No-op default: intentionally empty for previews/tests that render the table without
         // wiring row-tap navigation; real call sites (e.g. `HomeView`) always supply a handler.
-        onDateTapped: @escaping (SubmissionRow) -> Void = { _ in }
+        onDateTapped: @escaping (SubmissionRow) -> Void = { _ in /* no-op default — see comment above */ }
     ) {
         self.rows = rows
         self.headerEndDate = headerEndDate

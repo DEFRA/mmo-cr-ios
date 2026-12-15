@@ -194,13 +194,34 @@ nonisolated struct RemoteReferenceDataClient: ReferenceDataFetching {
     }
 
     /// Absolute URLs (the expected shape of a manifest entry's `url` field) are used as-is; a
-    /// scheme-less value is resolved against `baseURL` instead, so a relative path still works if
-    /// the live API ever starts sending one.
+    /// scheme-less value is **appended** to `baseURL`'s existing path — matching
+    /// `makeReferenceDataURL`'s path-assembly pattern elsewhere in this file — rather than resolved
+    /// against `baseURL` via `URL(string:relativeTo:)`. A manifest path (e.g.
+    /// `/api/v1/reference-data/map/land`) always starts with `/`, and standard URL relative
+    /// resolution treats a leading `/` as **host-relative**, which silently discards `baseURL`'s own
+    /// path — including the `reference-data-service` gateway prefix `APIConfiguration` appends (see
+    /// `APIConfiguration.BackendService` and
+    /// `docs/dev-handoff/2026-12-catch-recording-service-403-gateway-misconfiguration.md` for the
+    /// identical class of bug previously found on the fixed dataset routes). That dropped prefix
+    /// sent every blob-dataset request to a non-existent gateway resource, which this environment's
+    /// AWS API Gateway answers with an opaque `403` rather than a `404` — confirmed live against the
+    /// dev CDP gateway (`map/land` and `map/statistical-areas` both `403` before this fix).
     private static func resolveBlobURL(_ urlString: String, baseURL: URL) -> URL? {
         if let url = URL(string: urlString), url.scheme != nil {
             return url
         }
-        return URL(string: urlString, relativeTo: baseURL)?.absoluteURL
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            return URL(string: urlString, relativeTo: baseURL)?.absoluteURL
+        }
+        // `urlString` is parsed independently (not just split on "?") so a manifest-supplied query
+        // string is preserved rather than silently dropped.
+        let relative = URLComponents(string: urlString)
+        let relativePath = relative?.path ?? urlString
+        components.path += relativePath.hasPrefix("/") ? relativePath : "/\(relativePath)"
+        if let query = relative?.query {
+            components.query = query
+        }
+        return components.url
     }
 
     func checkHealth() async throws {

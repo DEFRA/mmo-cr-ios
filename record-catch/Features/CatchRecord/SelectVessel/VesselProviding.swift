@@ -37,7 +37,6 @@ nonisolated struct StubVesselProvider: VesselProviding {
         VesselOption(
             id: "00000000-0000-4000-8000-000000000011",
             name: "ACHILLES",
-            displayName: "ACHILLES PH1234",
             externalMark: "PH1234",
             registrationNumber: "PH1234",
             syncMetadata: VesselOption.SyncMetadata(lengthOverallMetres: 8.74, status: "active")
@@ -45,7 +44,6 @@ nonisolated struct StubVesselProvider: VesselProviding {
         VesselOption(
             id: "00000000-0000-4000-8000-000000000012",
             name: "SEA SPRAY",
-            displayName: "SEA SPRAY BM45",
             externalMark: "BM45",
             registrationNumber: "BM45",
             syncMetadata: VesselOption.SyncMetadata(lengthOverallMetres: 11.2, status: "active")

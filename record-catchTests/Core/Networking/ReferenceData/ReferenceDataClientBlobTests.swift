@@ -80,6 +80,72 @@ final class ReferenceDataClientBlobTests: XCTestCase {
         )
     }
 
+    /// Regression test for a live `403` (`map/land`/`map/statistical-areas`): with a base URL that
+    /// already carries its own path — exactly how `APIConfiguration` hands `RemoteReferenceDataClient`
+    /// its `reference-data-service` gateway prefix in production — a scheme-less manifest path must
+    /// be **appended**, never replace, that existing path. The naive `URL(string:relativeTo:)`
+    /// approach this regression-tests against treats a leading `/` as host-relative and silently
+    /// drops `baseURL`'s path, which is exactly what made every blob-dataset request 403 against the
+    /// live dev gateway.
+    func test_fetchBlob_withSchemeLessURLString_preservesBaseURLExistingPath() async throws {
+        let httpClient = StubHTTPClient.success(statusCode: 200, jsonData: Data("{}".utf8))
+        let gatewayConfiguration = try APIConfiguration(
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": baseURL.absoluteString]]),
+            service: .referenceData,
+            allowsInsecureHTTP: true
+        )
+        let sut = RemoteReferenceDataClient(
+            httpClient: httpClient,
+            configuration: gatewayConfiguration,
+            tokenProvider: StaticTokenProvider(token: nil)
+        )
+
+        _ = try await sut.fetchBlob(urlString: "/api/v1/reference-data/map/land")
+
+        XCTAssertEqual(
+            httpClient.receivedRequests.first?.url?.absoluteString,
+            "http://localhost:3002/reference-data-service/api/v1/reference-data/map/land"
+        )
+    }
+
+    /// A manifest path without a leading `/` must join the same way as one with it — not replace the
+    /// last path component of `baseURL`, which is what plain `URL(string:relativeTo:)` resolution
+    /// would do for a scheme-less relative reference without a leading slash.
+    func test_fetchBlob_withSchemeLessURLStringWithoutLeadingSlash_appendsToBaseURLPath() async throws {
+        let httpClient = StubHTTPClient.success(statusCode: 200, jsonData: Data("{}".utf8))
+        let gatewayConfiguration = try APIConfiguration(
+            bundle: FakeInfoDictionary(values: ["MMOCRAppConfig": ["BACKEND_BASE_URL": baseURL.absoluteString]]),
+            service: .referenceData,
+            allowsInsecureHTTP: true
+        )
+        let sut = RemoteReferenceDataClient(
+            httpClient: httpClient,
+            configuration: gatewayConfiguration,
+            tokenProvider: StaticTokenProvider(token: nil)
+        )
+
+        _ = try await sut.fetchBlob(urlString: "api/v1/reference-data/map/statistical-areas")
+
+        XCTAssertEqual(
+            httpClient.receivedRequests.first?.url?.absoluteString,
+            "http://localhost:3002/reference-data-service/api/v1/reference-data/map/statistical-areas"
+        )
+    }
+
+    /// A manifest-supplied query string must survive being joined onto the base URL's path, not be
+    /// silently dropped.
+    func test_fetchBlob_withSchemeLessURLStringContainingQuery_preservesQuery() async throws {
+        let httpClient = StubHTTPClient.success(statusCode: 200, jsonData: Data("{}".utf8))
+        let sut = try makeClient(httpClient: httpClient)
+
+        _ = try await sut.fetchBlob(urlString: "/api/v1/reference-data/map-land/download?version=3")
+
+        XCTAssertEqual(
+            httpClient.receivedRequests.first?.url?.absoluteString,
+            "http://localhost:3002/api/v1/reference-data/map-land/download?version=3"
+        )
+    }
+
     // MARK: Failure mapping — identical to every other route in this connector
 
     func test_fetchBlob_non2xxResponse_throwsAPIErrorResponse() async throws {

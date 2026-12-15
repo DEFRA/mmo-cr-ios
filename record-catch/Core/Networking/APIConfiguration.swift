@@ -37,6 +37,15 @@ nonisolated struct APIConfiguration: Sendable {
     /// A backend service hosted behind the shared `BACKEND_BASE_URL` gateway host, identified by
     /// its own fixed path prefix (confirmed against the live CDP gateway — see ADR-0018's
     /// "gateway path prefix" note and ADR-0025 §7).
+    ///
+    /// `.catchRecord`'s prefix is `"catch-recording-service"` — **not** `"catch-record-service"`.
+    /// The latter was this app's path prefix for a long time and silently routed every Catch
+    /// Recording Service request to a non-existent CDP gateway resource, which manifests as an
+    /// opaque `403` (`MissingAuthenticationTokenException`/`IncompleteSignatureException` from AWS
+    /// API Gateway itself, never reaching the service) rather than a 404 — see
+    /// `docs/dev-handoff/2026-12-catch-recording-service-403-gateway-misconfiguration.md` for the
+    /// full investigation and how the wrong prefix was found (confirmed live against the dev CDP
+    /// gateway: `/catch-recording-service/health` → `200`, `/catch-record-service/health` → `403`).
     enum BackendService: Sendable {
         case referenceData
         case catchRecord
@@ -44,7 +53,7 @@ nonisolated struct APIConfiguration: Sendable {
         var pathPrefix: String {
             switch self {
             case .referenceData: return "reference-data-service"
-            case .catchRecord: return "catch-record-service"
+            case .catchRecord: return "catch-recording-service"
             }
         }
     }

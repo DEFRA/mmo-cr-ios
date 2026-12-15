@@ -46,34 +46,6 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertEqual(store.setCallCount, 0)
     }
 
-    // MARK: - Gear used
-
-    func test_gearUsed_nilByDefault_mapsToEmptyStateCopy() {
-        let sut = SettingsViewModel(preferenceStore: InMemoryAnalyticsPreferenceStore())
-
-        XCTAssertNil(sut.gearUsed)
-        XCTAssertEqual(sut.gearUsedDisplayValue(emptyState: "Not yet recorded"), "Not yet recorded")
-    }
-
-    func test_gearUsed_whenProvided_isReturnedAsIs() {
-        let sut = SettingsViewModel(
-            preferenceStore: InMemoryAnalyticsPreferenceStore(),
-            gearUsed: "Seine nets"
-        )
-
-        XCTAssertEqual(sut.gearUsed, "Seine nets")
-        XCTAssertEqual(sut.gearUsedDisplayValue(emptyState: "Not yet recorded"), "Seine nets")
-    }
-
-    func test_gearUsed_whenEmptyString_mapsToEmptyStateCopy() {
-        let sut = SettingsViewModel(
-            preferenceStore: InMemoryAnalyticsPreferenceStore(),
-            gearUsed: ""
-        )
-
-        XCTAssertEqual(sut.gearUsedDisplayValue(emptyState: "Not yet recorded"), "Not yet recorded")
-    }
-
     // MARK: - Inert seams
     //
     // Every seam below is a deliberate no-op in this phase (see SettingsViewModel). These
@@ -81,31 +53,29 @@ final class SettingsViewModelTests: XCTestCase {
 
     func test_signOutTapped_presentsConfirmationDialog_withNoOtherSideEffects() {
         let store = InMemoryAnalyticsPreferenceStore(initialValue: true)
-        let sut = SettingsViewModel(preferenceStore: store, gearUsed: "Seine nets")
+        let sut = SettingsViewModel(preferenceStore: store)
 
         sut.signOutTapped()
 
         XCTAssertTrue(sut.showSignOutConfirmation)
         XCTAssertTrue(sut.analyticsEnabled)
-        XCTAssertEqual(sut.gearUsed, "Seine nets")
     }
 
     func test_cancelSignOutConfirmation_dismissesDialog_hasNoOtherSideEffects() {
         let store = InMemoryAnalyticsPreferenceStore(initialValue: true)
-        let sut = SettingsViewModel(preferenceStore: store, gearUsed: "Seine nets")
+        let sut = SettingsViewModel(preferenceStore: store)
         sut.signOutTapped()
 
         sut.cancelSignOutConfirmation()
 
         XCTAssertFalse(sut.showSignOutConfirmation)
         XCTAssertTrue(sut.analyticsEnabled)
-        XCTAssertEqual(sut.gearUsed, "Seine nets")
     }
 
     func test_confirmSignOut_dismissesDialog_clearsFavouritesAndCallsOnSignOut() {
         var signOutCallCount = 0
         let store = InMemoryAnalyticsPreferenceStore(initialValue: true)
-        let sut = SettingsViewModel(preferenceStore: store, gearUsed: "Seine nets", onSignOut: { signOutCallCount += 1 })
+        let sut = SettingsViewModel(preferenceStore: store, onSignOut: { signOutCallCount += 1 })
         sut.signOutTapped()
 
         sut.confirmSignOut(favouritesClearing: NoOpFavouritesClearing())
@@ -114,7 +84,6 @@ final class SettingsViewModelTests: XCTestCase {
         XCTAssertEqual(signOutCallCount, 1)
         // Unrelated Settings state is unaffected by sign-out.
         XCTAssertTrue(sut.analyticsEnabled)
-        XCTAssertEqual(sut.gearUsed, "Seine nets")
     }
 
     func test_confirmSignOut_clearsFavourites() {
@@ -172,14 +141,6 @@ final class SettingsViewModelTests: XCTestCase {
         sut.openHowWeUseYourData()
 
         XCTAssertTrue(sut.analyticsEnabled)
-    }
-
-    func test_changeGearTapped_hasNoSideEffects() {
-        let sut = SettingsViewModel(preferenceStore: InMemoryAnalyticsPreferenceStore(), gearUsed: "Seine nets")
-
-        sut.changeGearTapped()
-
-        XCTAssertEqual(sut.gearUsed, "Seine nets")
     }
 }
 

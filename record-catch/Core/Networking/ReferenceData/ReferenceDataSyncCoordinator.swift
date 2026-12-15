@@ -30,12 +30,20 @@ final class ReferenceDataSyncCoordinator: ReferenceDataSyncStatusObserving {
     /// Minimum time between two non-bypassing sync attempts (see ADR-0024 "Triggers").
     static let throttleInterval: TimeInterval = 15 * 60
 
-    /// Datasets that must have at least one synced *attempt* before Home can be shown (see
-    /// ADR-0024 "Data before Home"). Ports/species/gears must additionally have at least one
-    /// *item* (see `ReferenceDataSyncService.hasData(for:)`'s per-kind rule) — vessels only need to
-    /// have been downloaded at least once, since a per-user vessel list legitimately can be empty
-    /// (see ADR-0024 "Vessels" amendment/ADR-0028) and must not block Home for that user.
-    static let requiredKinds: [ReferenceDataKind] = [.ports, .species, .gears, .vessels]
+    /// Datasets that must each have at least one synced *item* before Home can be shown (see
+    /// ADR-0024 "Data before Home", `ReferenceDataSyncService.hasData(for:)`).
+    ///
+    /// **`.vessels` is deliberately excluded** (ADR-0028 addendum "vessels must never gate Home")
+    /// — not only can a per-user vessel list legitimately be empty (a fisher with no vessels linked
+    /// to their account yet), a vessels sync can also legitimately *fail validation* (e.g. the
+    /// manifest's advertised `itemCount` racing ahead of/behind the actual per-user fetch —
+    /// `ReferenceDataValidationError.itemCountMismatch`) without that ever being a reason to block
+    /// sign-in: Home itself never reads vessels, only the vessel picker deep inside the
+    /// catch-recording journey does, and that screen already has its own synced/empty/stale states.
+    /// Gating Home on `.vessels` previously meant a transient or data-side vessels inconsistency —
+    /// which may never resolve for that user/session — could trap a signed-in user on the "Downloading
+    /// data" / failed-retry screen forever, unable to reach Home at all.
+    static let requiredKinds: [ReferenceDataKind] = [.ports, .species, .gears]
 
     private(set) var status: ReferenceDataSyncStatus = .idle
 
@@ -104,7 +112,7 @@ final class ReferenceDataSyncCoordinator: ReferenceDataSyncStatusObserving {
     }
 
     /// Whether every dataset in `requiredKinds` already has at least one synced item on this
-    /// device.
+    /// device. Never checks `.vessels` — see `requiredKinds`'s doc comment.
     func hasRequiredData() async -> Bool {
         await service.hasData(for: Self.requiredKinds)
     }
@@ -185,13 +193,17 @@ extension ReferenceDataSyncCoordinator {
     /// a fresh `URLSessionHTTPClient`, wrapping `store` in a `ReferenceDataSyncService`, and bound
     /// to `connectivityMonitor.isOnline` (see ADR-0024 "Triggers").
     ///
-    /// - Note (known gap — ADR-0024 "Known gap — production bearer token"): `AuthTokenProviding`
-    ///   has no production (Keychain/MSAL-backed) implementation yet — outside `DEBUG`/
-    ///   `ENABLE_DEBUG_REFERENCE_DATA_TOOL` this resolves to `NilAuthTokenProvider`, so every
-    ///   request is sent unauthenticated. If the live API requires a bearer token, every sync
-    ///   attempt reports `.failed` uniformly (`SyncErrorBanner` shows, the app keeps working with
-    ///   whatever is already on-device) rather than crashing — a safe degradation, not silent data
-    ///   loss, but production bearer-token support must land before this ships to real users.
+    /// - Note (ADR-0024 "Known gap — production bearer token", now closed): the reference-data
+    ///   service is confirmed to accept the **same** Entra access token (`access_as_user` scope) as
+    ///   the Catch Recording Service (ADR-0025), so `RecordCatchApp` passes a shared
+    ///   `MSALAccessTokenProvider` here. `tokenProvider` defaults to the prior Debug-only
+    ///   environment-variable override (or `NilAuthTokenProvider` outside Debug) purely so existing
+    ///   call sites/tests that have no `Authenticating` instance to hand keep compiling — real app
+    ///   startup always supplies the real provider explicitly and must never rely on this default.
+    /// - Parameter tokenProvider: Supplies the bearer token attached to every reference-data
+    ///   request. `RecordCatchApp` passes `MSALAccessTokenProvider(authenticator:)`, the same
+    ///   adapter `CatchRecordServicesFactory.make` uses, so both backends share one signed-in
+    ///   session's token. See the defaulting note above.
     /// - Parameter connectivityMonitor: kept weak inside the returned coordinator's `isOnline`
     ///   closure — matches `RootSessionCoordinator.make(connectivityMonitor:)`'s pattern of reusing
     ///   the app's single `NWPathMonitor`-backed instance rather than constructing a second one.
@@ -211,6 +223,7 @@ extension ReferenceDataSyncCoordinator {
     static func make(
         store: ReferenceDataStore,
         connectivityMonitor: any ConnectivityMonitoring,
+        tokenProvider: any AuthTokenProviding = makeDefaultTokenProvider(),
         configuration: (() throws -> APIConfiguration) = { try APIConfiguration(service: .referenceData) },
         logSink: NetworkLogSink = OSLogNetworkLogSink()
     ) -> ReferenceDataSyncCoordinator {
@@ -219,7 +232,7 @@ extension ReferenceDataSyncCoordinator {
             client = RemoteReferenceDataClient(
                 httpClient: URLSessionHTTPClient(),
                 configuration: try configuration(),
-                tokenProvider: makeTokenProvider()
+                tokenProvider: tokenProvider
             )
         } catch {
             // Never a silent degradation (DEFRA mobile "must log errors" requirement) — without
@@ -238,7 +251,10 @@ extension ReferenceDataSyncCoordinator {
         )
     }
 
-    private static func makeTokenProvider() -> any AuthTokenProviding {
+    /// `tokenProvider`'s default — see that parameter's doc comment. Kept only so call sites with no
+    /// `Authenticating` instance available (tests; legacy callers) keep compiling; never relied upon
+    /// by real app startup, which always passes `MSALAccessTokenProvider` explicitly.
+    private static nonisolated func makeDefaultTokenProvider() -> any AuthTokenProviding {
         #if DEBUG || ENABLE_DEBUG_REFERENCE_DATA_TOOL
         EnvironmentTokenProvider()
         #else

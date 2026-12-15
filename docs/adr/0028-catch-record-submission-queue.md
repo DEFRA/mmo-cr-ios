@@ -201,6 +201,129 @@ None of this changes the queue's public `CatchRecordSubmissionQueuing` contract 
 retryable/permanent classification (g7` above) — it only fixes how faithfully the implementation lives
 up to that contract once a real network and backend are involved.
 
+## Addendum (2026-12) — real statistical-area reference resolution
+
+Confirmed against the Catch Recording Service's own source
+(`mmo-cr-catch-recording-service` — `reference-data/statistical-areas-client.js`/
+`reference-resolvers.js`), not guessed: its submission-time reference-data revalidation re-fetches a
+submitted gear's `statisticalArea.id` from `GET /api/v1/reference-data/map/statistical-areas/{id}` —
+the dataset's raw ArcGIS `OBJECTID`, never the ICES `sub_code` the device actually captures
+(`GearCatch.statisticalArea`). The synthesised id/name this ADR's "Known simplifications" section
+originally flagged (sending the code as all three of `id`/`codeSnapshot`/`nameSnapshot`) passes the
+service's own loose string-shape validation on `PUT .../catch-records/{id}` (`201`/`200`), but then
+fails that re-fetch and surfaces, later in the same request, as a `502 UPSTREAM_INVALID_RESPONSE` —
+exactly the failure observed against the real dev backend.
+
+Fixed by resolving the real `(id, name)` pair before mapping, rather than synthesising it:
+
+- **`StatisticalAreaReferenceResolver.swift`** (`StatisticalAreaReferenceResolving`,
+  `CachedStatisticalAreaReferenceResolver`) parses the already-synced `map-statistical-areas` blob
+  dataset (ADR-0024 "Map data" — the same raw ArcGIS GeoJSON export the Map feature's own
+  `SubrectangleLoader` renders) and resolves a set of on-device codes to their real
+  `OBJECTID`/`ICESNAME` pair in one pass.
+- **`CatchRecordSubmissionCoordinator`** resolves every gear's statistical-area code via this
+  resolver before calling `CatchRecordPayloadMapper.map(payload:vessel:statisticalAreas:)`, which now
+  requires the resolved map and throws a new, permanent `CatchRecordMappingError
+  .unresolvedStatisticalArea(gearID:code:)` for any code with no match (e.g. the dataset has never
+  synced on this device, or the code is no longer present) — never a silently synthesised fallback.
+- This directly supersedes the "Statistical-area id/name synthesis" bullet in "Known simplifications"
+  below, which is now resolved rather than merely flagged.
+
+## Addendum (2026-12) — gear reference id fix
+
+After the statistical-area fix above shipped, the exact same `502 UPSTREAM_INVALID_RESPONSE` on
+`PUT .../catch-records/{id}` recurred for a different reason: a field mix-up in
+`CatchRecordPayloadMapper.gearAssociation(for:statisticalAreas:)`, not a dataset/synthesis gap.
+
+`GearOption.id` holds the stable FAO gear **code** (e.g. `"TBB"`); the reference-data API's own GUID
+is held separately as `GearOption.referenceId` (see `GearOption.make(canonical:mobile:
+measurementsById:vesselLengthBand:)`, ADR-0024 "Gears from two requests"). The mapper previously sent
+`gear.id` (the FAO code) as `GearAssociationDTO.gear.id` and `gear.referenceId ?? gear.id` as
+`codeSnapshot` — the two were swapped. Confirmed against the Catch Recording Service's own source
+(`reference-resolvers.js`'s `resolveGear`, and `snapshot-mappers.js`'s `mapGearSnapshot`, which
+overwrites the submitted `codeSnapshot`/`nameSnapshot` from its own resolved record regardless of what
+was sent) that submission-time revalidation re-fetches a submitted gear by `gear.id` alone — so sending
+the FAO code there is guaranteed to fail the lookup, exactly like the statistical-area synthesis did.
+
+Fixed in `CatchRecordPayloadMapper.gearAssociation(for:statisticalAreas:)`:
+
+- `GearAssociationDTO.gear.id` is now `gear.referenceId` (the real GUID); `codeSnapshot` is now
+  `gear.id` (the FAO code) — the two fields are no longer swapped.
+- A gear with no `referenceId` (e.g. a favourite saved from the bundled ADR-0012 catalogue, or
+  persisted before `GearOption.make` started populating it) cannot be resolved against the real
+  backend at all — this is now a new, permanent `CatchRecordMappingError
+  .unresolvedGearReference(gearID:)`, never a silently-wrong id.
+
+## Addendum (2026-12) — tolerate an unsaved trip section on read
+
+After both fixes above, a retry against a server record created by an **earlier, incomplete**
+attempt (the trip section never successfully saved) started throwing `DecodingError.keyNotFound`
+for `trip.startedAndFinishedToday`, surfacing as the same generic, permanent `unknown_api_error`.
+
+Confirmed against the Catch Recording Service's own source (`create-draft-catch-record.js`'s
+`buildNewDraft`) that a freshly-created draft is persisted with a genuinely empty `trip: {}` until
+the trip section has been saved at least once — not a malformed response. `CatchRecordSubmissionCoordinator.resolveConflict(localID:serverID:)` retrieves exactly this shape on a
+retry: `GET /catch-records/{id}` succeeds (`200`), but the app's `TripDTO` modelled every field as
+required, so decoding the response body itself then threw.
+
+Fixed by making every `TripDTO` field optional (`CatchRecordDTOs.swift`) — mirroring
+`GearAssociationDTO.statisticalArea`'s own optionality for the identical "exactly one once
+complete" reason. The service's `Trip` schema still marks all five fields `required` for what a
+client **sends**; `CatchRecordPayloadMapper` already supplies every field on every `PUT`, so
+outbound requests are unaffected. Nothing in the app currently reads `TripDTO` fields from a
+retrieved record for display (`retrieveCatchRecord` is only ever used by `resolveConflict`, which
+only reads `status`/`version`/`id`/`artifacts`/`numberOfSubmissions`), so this is a safe, targeted
+widening of the read-side contract only.
+
+## Addendum (2026-12) — gear reference id fix, take two
+
+The `502 UPSTREAM_INVALID_RESPONSE` on `PUT` recurred a third time, for a different reason again:
+`GearOption.make(canonical:mobile:measurementsById:vesselLengthBand:)` fixed the FAO-code/GUID
+mix-up (first gear addendum above) but still set `referenceId: canonical.id` — the **canonical**
+view's own id, not the mobile view's.
+
+`RemoteReferenceDataClient.fetchGears()` joins the canonical and mobile gear responses **by
+`code`**, never by `id` — they are two independent requests, each free to assign its own id
+namespace. Confirmed against the Catch Recording Service's own source (`gears-client.js`'s
+`getGearById`) that submission-time gear revalidation always queries with `view=mobile` — so only
+`mobile.id` can ever resolve correctly. Sending `canonical.id` either matches nothing (if the two
+namespaces never overlap) or — more insidiously — matches an unrelated mobile item whose
+measurement catalogue doesn't line up with the submitted characteristics, which the gears client
+treats as an inconsistent/malformed upstream shape and surfaces as exactly this `502`.
+
+Fixed by changing `GearOption.make` to set `referenceId: mobile.id` instead of `canonical.id`.
+
+## Addendum (2026-12) — vessels must never gate Home
+
+**Symptom:** a user reported being stuck after a successful sign-in — never reaching Home — with a
+log showing `GET vessels -> error (0ms) errorCode=sync_dataset_failed:ReferenceDataValidationError
+.itemCountMismatch(dataset: "vessels", expected: 3, actual: 2)` alongside ports/species/gears/map
+datasets all succeeding.
+
+**Root cause:** `ReferenceDataSyncCoordinator.requiredKinds` (gating `RootSessionCoordinator`'s
+`.preparingData → .home` transition — ADR-0024 "Data before Home") included `.vessels` with a
+"synced at least once" exception: `isReady(.vessels)` was satisfied once a
+`ReferenceDatasetStateEntity` row existed for it, even from an empty-array sync. That exception only
+covered a *successful* empty-array sync, never a sync that *fails validation* —
+`ReferenceDataSyncService.fetchValidateAndStore` never calls `store.replace(...)` on a thrown
+validation error, so a vessels fetch that returns a different item count than the manifest advertised
+(`ReferenceDataValidator.validateVesselItemCount`) never persists a state row at all. With no state
+row ever created, `hasRequiredData()` stayed permanently `false` for that device/account — trapping an
+otherwise fully signed-in user on the "Downloading data" screen's failed-retry state forever, with no
+way to reach Home, since the underlying manifest/actual count mismatch for that user's vessel list may
+never resolve.
+
+**Fix:** `.vessels` is removed from `ReferenceDataSyncCoordinator.requiredKinds` entirely —
+`[.ports, .species, .gears]`, not `[.ports, .species, .gears, .vessels]`. Home itself never reads
+vessels data; only the vessel picker deep inside the catch-recording journey does, and that picker
+already has its own synced/empty/stale states independent of this gate. Vessels still syncs on every
+other trigger (reaching Home, foreground, connectivity restored, throttle elapsing, user retry) exactly
+as before — it is simply no longer a *precondition* for reaching Home. `ReferenceDataSyncService
+.hasData(for:)`'s now-dead `.vessels`-specific "synced at least once" branch (`isReady(_:)`) was
+removed alongside it, since every remaining `requiredKinds` member uses the same "at least one item"
+rule; a future consumer of `hasData(for:)` with `.vessels` is free to reintroduce a tailored rule if
+one is ever genuinely needed outside this Home gate.
+
 ## Consequences
 
 - A catch record is **never lost**: "Accept and submit trip details" always persists and queues the

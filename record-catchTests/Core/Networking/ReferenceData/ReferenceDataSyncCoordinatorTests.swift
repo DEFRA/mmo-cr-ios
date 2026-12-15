@@ -277,9 +277,9 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     }
 
     /// A per-user vessel list can legitimately be empty (a fisher with no vessels linked to their
-    /// account yet) — that must never permanently block Home, unlike ports/species/gears which
-    /// must each have at least one item (see `ReferenceDataSyncService.hasData(for:)`'s per-kind
-    /// rule, ADR-0024 "Vessels" amendment/ADR-0028).
+    /// account yet) — that must never block Home, unlike ports/species/gears which must each have
+    /// at least one item (see `ReferenceDataSyncService.hasData(for:)`'s per-kind rule, ADR-0024
+    /// "Vessels" amendment/ADR-0028).
     func test_hasRequiredData_isTrue_whenVesselsDownloadedButEmpty() async throws {
         let (sut, client) = try makeSUT()
         client.vesselsToReturn = []
@@ -291,9 +291,49 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         XCTAssertTrue(result)
     }
 
-    func test_requiredKinds_includesVessels() {
-        XCTAssertTrue(ReferenceDataSyncCoordinator.requiredKinds.contains(.vessels))
+    /// Reproduces the real-world bug this regression test guards against: a vessels sync that
+    /// *fails validation* (e.g. the manifest's advertised `itemCount` not matching the actual
+    /// per-user fetch — `ReferenceDataValidationError.itemCountMismatch`) must still never block
+    /// Home, even though ports/species/gears succeeded (ADR-0028 addendum "vessels must never gate
+    /// Home"). Previously `.vessels` was in `requiredKinds` with a "synced at least once" exception
+    /// that only covered a *successful* empty-array sync — a genuine validation failure never
+    /// persisted a state row, so `hasRequiredData()` stayed permanently `false` and trapped a
+    /// signed-in user on the "Downloading data" screen forever.
+    func test_hasRequiredData_isTrue_whenVesselsSyncFailsValidation_withItemCountMismatch() async throws {
+        let (sut, client) = try makeSUT()
+        client.manifestResult = .success(ReferenceDataManifest(
+            manifestId: "00000000-0000-4000-8000-000000000001",
+            version: "v1",
+            datasets: [
+                ReferenceDataManifestEntry(
+                    dataset: "vessels",
+                    collectionId: "c1",
+                    version: "v1",
+                    schemaVersion: "1",
+                    format: "json",
+                    itemCount: 3,
+                    lastModified: "2026-12-01T00:00:00Z",
+                    url: ""
+                )
+            ]
+        ))
+        client.vesselsToReturn = [VesselOption(id: "1", name: "ACHILLES"), VesselOption(id: "2", name: "HMS Pinafore")]
+        sut.notifyReachedHome()
+        await waitUntil { sut.status == .idle && client.fetchManifestCallCount > 0 }
+
+        let result = await sut.hasRequiredData()
+
+        XCTAssertTrue(result)
     }
+
+    /// `.vessels` must never gate Home at all — not even via the old "synced at least once"
+    /// exception — since a vessels sync can legitimately fail validation and Home itself never
+    /// reads vessels data (see `requiredKinds`'s doc comment, ADR-0028 addendum "vessels must never
+    /// gate Home").
+    func test_requiredKinds_excludesVessels() {
+        XCTAssertFalse(ReferenceDataSyncCoordinator.requiredKinds.contains(.vessels))
+    }
+
 
     // MARK: prepareRequiredData(timeout:) (ADR-0024 "Data before Home")
 
@@ -363,13 +403,17 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
     /// test flake between machines/configurations (see `testing.instructions.md` — no implicit
     /// ambient state, inject dependencies via protocols — and
     /// `CatchRecordServicesFactoryTests`'s identical rationale).
+    ///
+    /// `tokenProvider` is left at its default (see `make`'s doc comment) — this test exercises the
+    /// `APIConfiguration` failure path only, which is independent of which token provider was
+    /// supplied.
     @MainActor
     func test_make_whenAPIConfigurationThrows_returnsAUsableCoordinator_backedByFailingClient() throws {
         let store = try makeStore()
         let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
 
         let sut = ReferenceDataSyncCoordinator.make(
-            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration
+            store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider(), configuration: Self.unconfiguredConfiguration
         )
 
         XCTAssertEqual(sut.status, .idle)
@@ -381,10 +425,29 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         let store = try makeStore()
         let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
 
-        let sut = ReferenceDataSyncCoordinator.make(store: store, connectivityMonitor: monitor)
+        let sut = ReferenceDataSyncCoordinator.make(store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider())
         monitor.isOnline = false
 
         XCTAssertFalse(sut.isDeviceOnline)
+    }
+
+    /// Exercises `tokenProvider`'s default value (`makeDefaultTokenProvider()`) — every other
+    /// `.make(...)` test above injects an explicit `NilAuthTokenProvider` for determinism, which
+    /// never executes the default-value expression itself. `RecordCatchApp` always supplies the
+    /// real provider explicitly (see `make`'s doc comment), so this only confirms the default
+    /// compiles and runs to produce a usable coordinator — not which concrete provider it resolves
+    /// to.
+    @MainActor
+    func test_make_withNoTokenProviderSupplied_usesItsDefault_andReturnsAUsableCoordinator() throws {
+        let store = try makeStore()
+        let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
+
+        let sut = ReferenceDataSyncCoordinator.make(
+            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration
+        )
+
+        XCTAssertEqual(sut.status, .idle)
+        XCTAssertTrue(sut.isDeviceOnline)
     }
 
     // MARK: Factory logging (DEFRA "must log errors" requirement — security.instructions.md)
@@ -400,7 +463,8 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         let logSink = RecordingNetworkLogSink()
 
         _ = ReferenceDataSyncCoordinator.make(
-            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration, logSink: logSink
+            store: store, connectivityMonitor: monitor, tokenProvider: NilAuthTokenProvider(),
+            configuration: Self.unconfiguredConfiguration, logSink: logSink
         )
 
         XCTAssertEqual(logSink.messages.count, 1)

@@ -31,7 +31,7 @@ final class SyncedVesselSearchProviderTests: XCTestCase {
     private func seed(_ store: ReferenceDataStore, vessels: [VesselOption]) async throws {
         let encoder = JSONEncoder()
         let items = try vessels.map {
-            ReferenceDataStore.ItemPayload(itemID: $0.id, sortName: $0.displayName, payload: try encoder.encode($0))
+            ReferenceDataStore.ItemPayload(itemID: $0.id, sortName: $0.name, payload: try encoder.encode($0))
         }
         try await store.replace(dataset: .vessels, items: items, state: makeState())
     }
@@ -44,17 +44,17 @@ final class SyncedVesselSearchProviderTests: XCTestCase {
         XCTAssertTrue(results.isEmpty)
     }
 
-    func test_vessels_returnsEveryStoredActiveVessel_sortedByDisplayName() async throws {
+    func test_vessels_returnsEveryStoredActiveVessel_sortedByName() async throws {
         let store = try makeStore()
         try await seed(store, vessels: [
-            VesselOption(id: "2", name: "SEA SPRAY", displayName: "SEA SPRAY BM45"),
-            VesselOption(id: "1", name: "ACHILLES", displayName: "ACHILLES PH1234")
+            VesselOption(id: "2", name: "SEA SPRAY"),
+            VesselOption(id: "1", name: "ACHILLES")
         ])
         let sut = SyncedVesselSearchProvider(store: store)
 
         let results = await sut.vessels()
 
-        XCTAssertEqual(results.map(\.displayName), ["ACHILLES PH1234", "SEA SPRAY BM45"])
+        XCTAssertEqual(results.map(\.displayName), ["ACHILLES", "SEA SPRAY"])
     }
 
     func test_vessels_treatsVesselWithNoStatusOrActiveTo_asActive() async throws {

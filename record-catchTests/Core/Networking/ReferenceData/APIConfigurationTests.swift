@@ -241,7 +241,7 @@ final class APIConfigurationTests: XCTestCase {
 
         let configuration = try APIConfiguration(bundle: bundle, service: .catchRecord, allowsInsecureHTTP: false)
 
-        XCTAssertEqual(configuration.baseURL.absoluteString, "https://gateway.example.gov.uk/catch-record-service")
+        XCTAssertEqual(configuration.baseURL.absoluteString, "https://gateway.example.gov.uk/catch-recording-service")
     }
 
     func test_init_service_bundleOnly_appendsFixedPathPrefix() throws {
@@ -251,7 +251,7 @@ final class APIConfigurationTests: XCTestCase {
 
         let configuration = try APIConfiguration(bundle: bundle, service: .catchRecord)
 
-        XCTAssertEqual(configuration.baseURL.absoluteString, "http://localhost:3002/catch-record-service")
+        XCTAssertEqual(configuration.baseURL.absoluteString, "http://localhost:3002/catch-recording-service")
     }
 
     func test_init_service_throwsInvalidConfiguration_whenBaseURLNotConfigured() {

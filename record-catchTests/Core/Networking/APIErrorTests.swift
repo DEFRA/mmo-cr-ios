@@ -77,4 +77,29 @@ final class APIErrorTests: XCTestCase {
             XCTAssertFalse(error.isServiceUnavailable)
         }
     }
+
+    // MARK: - diagnosticDetail
+
+    func test_diagnosticDetail_invalidRequest_returnsItsReason() {
+        XCTAssertEqual(APIError.invalidRequest(reason: "version must be at least 1, got 0").diagnosticDetail, "version must be at least 1, got 0")
+    }
+
+    func test_diagnosticDetail_decoding_returnsItsDescription() {
+        XCTAssertEqual(APIError.decoding("malformed body").diagnosticDetail, "malformed body")
+    }
+
+    func test_diagnosticDetail_responseWithoutDetails_describesTheBareStatus() {
+        XCTAssertEqual(APIError.response(status: 500, details: nil).diagnosticDetail, "HTTP 500, no decodable error envelope")
+    }
+
+    func test_diagnosticDetail_responseWithDetails_isNil() {
+        let details = APIErrorDetails(code: "reference_data_unavailable", traceId: nil, dataset: nil, retryable: true)
+        XCTAssertNil(APIError.response(status: 503, details: details).diagnosticDetail)
+    }
+
+    func test_diagnosticDetail_nilForOtherCases() {
+        XCTAssertNil(APIError.offline.diagnosticDetail)
+        XCTAssertNil(APIError.timedOut.diagnosticDetail)
+        XCTAssertNil(APIError.invalidConfiguration.diagnosticDetail)
+    }
 }

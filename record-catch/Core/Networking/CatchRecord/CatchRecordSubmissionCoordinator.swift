@@ -122,6 +122,9 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
     private let service: CatchRecordServicing
     private let draftStore: CatchRecordDraftStoring
     private let vesselProvider: VesselProviding
+    private let statisticalAreaResolver: StatisticalAreaReferenceResolving
+    private let gearReferenceResolver: GearReferenceResolving
+    private let speciesReferenceResolver: SpeciesReferenceResolving
     private let isOnline: () -> Bool
     private let logSink: NetworkLogSink
     private var isFlushing = false
@@ -138,12 +141,18 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         service: CatchRecordServicing,
         draftStore: CatchRecordDraftStoring,
         vesselProvider: VesselProviding = SyncedVesselSearchProvider(),
+        statisticalAreaResolver: StatisticalAreaReferenceResolving = CachedStatisticalAreaReferenceResolver(),
+        gearReferenceResolver: GearReferenceResolving = CachedGearReferenceResolver(),
+        speciesReferenceResolver: SpeciesReferenceResolving = CachedSpeciesReferenceResolver(),
         isOnline: @escaping () -> Bool,
         logSink: NetworkLogSink = OSLogNetworkLogSink()
     ) {
         self.service = service
         self.draftStore = draftStore
         self.vesselProvider = vesselProvider
+        self.statisticalAreaResolver = statisticalAreaResolver
+        self.gearReferenceResolver = gearReferenceResolver
+        self.speciesReferenceResolver = speciesReferenceResolver
         self.isOnline = isOnline
         self.logSink = logSink
     }
@@ -259,10 +268,29 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         }
 
         let resolvedVessel = await resolveVessel(for: payload)
+        let statisticalAreaCodes = Set(payload.gearCatches.compactMap(\.statisticalArea))
+        let resolvedStatisticalAreas = await statisticalAreaResolver.resolve(codes: statisticalAreaCodes)
+        let gearCodes = Set(payload.gearCatches.map(\.gear.id))
+        let resolvedGearReferences = await gearReferenceResolver.resolve(codes: gearCodes)
+        // Every species name across both landed-per-gear and not-landed catches — resolved fresh
+        // from the currently-synced `species` dataset, never trusted from whatever `id` a
+        // persisted `SpeciesOption` already carries (see `SpeciesReferenceResolver`'s doc comment;
+        // ADR-0028 addendum "Species reference id fix").
+        let speciesNames = Set(
+            payload.gearCatches.flatMap { $0.speciesCaught.map(\.name) }
+                + payload.speciesNotLanded.map(\.name)
+        )
+        let resolvedSpeciesReferences = await speciesReferenceResolver.resolve(names: speciesNames)
 
         let replacement: CompleteReplacementPayload
         do {
-            replacement = try CatchRecordPayloadMapper.map(payload: payload, vessel: resolvedVessel)
+            replacement = try CatchRecordPayloadMapper.map(
+                payload: payload,
+                vessel: resolvedVessel,
+                statisticalAreas: resolvedStatisticalAreas,
+                gearReferences: resolvedGearReferences,
+                speciesReferences: resolvedSpeciesReferences
+            )
         } catch let mappingError as CatchRecordMappingError {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: mappingError.errorCode)
             logSubmissionFailure(errorCode: mappingError.errorCode, retry: false)
@@ -310,13 +338,13 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
                 // Always logged — this is the only visible signal that distinguishes "genuinely
                 // offline" from a misconfigured/unreachable backend or an auth problem, both of
                 // which also resolve to `.queued` here (see the comment above). Never includes the
-                // draft's own content — only the machine-readable error code and whether it will
-                // be retried.
-                logSubmissionFailure(errorCode: errorCode, retry: true)
+                // draft's own content — only the machine-readable error code, the non-sensitive
+                // `diagnosticDetail` (see `APIError`) and whether it will be retried.
+                logSubmissionFailure(errorCode: errorCode, retry: true, traceId: apiError.traceId, detail: apiError.diagnosticDetail)
                 return .queued
             }
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: errorCode)
-            logSubmissionFailure(errorCode: errorCode, retry: false)
+            logSubmissionFailure(errorCode: errorCode, retry: false, traceId: apiError.traceId, detail: apiError.diagnosticDetail)
             return .failedPermanently
         } catch {
             await revertToDraftAfterPermanentFailure(localID: localID, errorCode: "submission_unknown_error")
@@ -327,12 +355,24 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 
     /// Logs one submission attempt's failure outcome via `logSink` (DEFRA mobile "must log
     /// errors" requirement — security.instructions.md). Deliberately carries only the
-    /// already-non-sensitive, machine-readable `errorCode` (see `markSubmissionFailed`) and
-    /// whether the queue will retry — never the draft's own content, never the local record id
-    /// (a device-local identifier with no diagnostic value on its own), so there is nothing here
-    /// that could leak personal data into device logs.
-    private func logSubmissionFailure(errorCode: String, retry: Bool) {
-        logSink.log("Catch record submission failed: errorCode=\(errorCode) retry=\(retry)")
+    /// already-non-sensitive, machine-readable `errorCode` (see `markSubmissionFailed`), an
+    /// optional non-sensitive `detail` (`APIError.diagnosticDetail` — the client-side precondition
+    /// reason, decode-failure description, or bare HTTP status behind a generic `errorCode` like
+    /// `"unknown_api_error"`, so a genuinely unhelpful fallback code is still diagnosable from the
+    /// log alone), the server's own correlation id (`traceId`, when the response carried one — e.g.
+    /// a gateway-level `403` rejection with no decodable envelope still has a trace header to quote
+    /// to the backend team) and whether the queue will retry — never the draft's own content, never
+    /// the local record id (a device-local identifier with no diagnostic value on its own), so there
+    /// is nothing here that could leak personal data into device logs.
+    private func logSubmissionFailure(errorCode: String, retry: Bool, traceId: String? = nil, detail: String? = nil) {
+        var message = "Catch record submission failed: errorCode=\(errorCode) retry=\(retry)"
+        if let traceId {
+            message += " traceId=\(traceId)"
+        }
+        if let detail {
+            message += " detail=\(detail)"
+        }
+        logSink.log(message)
     }
 
     /// Resolves the vessel for an already-queued `payload` — the snapshot captured at selection
@@ -376,7 +416,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 
         let created = try await service.createDraft(
             vesselId: replacement.vessel.id,
-            catchRecordReference: payload.catchRecordReference,
+            catchRecordReference: Self.servicePatternCompatibleReference(payload.catchRecordReference),
             idempotencyKey: progress.idempotencyKey
         )
         try? await draftStore.recordServerProgress(localID: localID, serverID: created.id, version: created.version)
@@ -388,6 +428,21 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
             idempotencyKey: progress.idempotencyKey,
             allowConflictRetry: true
         )
+    }
+
+    /// Only forwards `reference` to `service.createDraft` when it matches the Catch Recording
+    /// Service's required `catchRecordReference` pattern (see
+    /// `CatchRecordReferenceGenerator.matchesServicePattern(_:)`'s doc comment and ADR-0026,
+    /// amended 2026-12). `CatchRecordReferenceGenerator.generate(rssNumber:)` always produces a
+    /// matching reference since that amendment, so this is a defensive backward-compatibility
+    /// guard for a draft whose `catchRecordReference` was generated and persisted **before** the
+    /// amendment (the old `{RSS}-{DDMMYYYY}-{HHMMSS}` shape) — never sending that known-invalid
+    /// value to the service, which would otherwise fail outright with `400 INVALID_REQUEST`. The
+    /// service auto-generates its own canonical reference instead for that one case (documented as
+    /// optional, "auto-generated when omitted", in the service's OpenAPI spec).
+    private static func servicePatternCompatibleReference(_ reference: String?) -> String? {
+        guard let reference, CatchRecordReferenceGenerator.matchesServicePattern(reference) else { return nil }
+        return reference
     }
 
     /// Replaces the record's content, then submits it — reusing the version `replaceCatchRecord`
@@ -547,6 +602,7 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
         if apiError == .invalidConfiguration { return "catch_record_service_not_configured" }
         if apiError.isConflict { return "submission_conflict" }
         if apiError.isUnauthorized { return "submission_unauthorized" }
+        if apiError.isForbidden { return "submission_forbidden" }
         return "unknown_api_error"
     }
 }

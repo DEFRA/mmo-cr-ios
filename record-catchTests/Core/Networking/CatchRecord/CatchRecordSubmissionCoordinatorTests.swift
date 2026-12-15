@@ -29,7 +29,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         draft.returnPort = PortOption(name: "Plymouth")
         draft.gearCatches = [
             GearCatch(
-                gear: GearOption(id: "seine-nets", name: "Seine nets"),
+                gear: GearOption(id: "seine-nets", name: "Seine nets", apiMetadata: .init(referenceId: "gear-ref-seine-nets")),
                 statisticalArea: "27.7.e",
                 speciesCaught: [SpeciesOption(id: "cod", name: "Atlantic cod (COD)", weights: .init(aboveMinimumKg: "250"))]
             )
@@ -93,6 +93,34 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         return try! CatchRecordTransport.makeDecoder().decode(RetrieveCatchRecordResponseDTO.self, from: json)
     }
 
+    /// A draft created in an earlier, incomplete attempt — confirmed against the Catch Recording
+    /// Service's own source (`create-draft-catch-record.js`'s `buildNewDraft`) that this is the
+    /// service's genuine initial-draft shape (`trip: {}`) before the trip section has ever been
+    /// saved, not a malformed response. Used by
+    /// `test_submitNow_whenRetrievedRecordHasAnEmptyTripSection_stillReconcilesAndRetries`.
+    private func makeRetrieveResponseWithEmptyTripSection(status: PersistedCatchRecordStatus, version: Int) -> RetrieveCatchRecordResponseDTO {
+        let json = Data("""
+        {
+          "schemaVersion": 1, "id": "server-1", "catchRecordReference": "A12345-11112026-100000",
+          "ownerUserId": "user-1", "status": "\(status.rawValue)", "version": \(version),
+          "numberOfSubmissions": 0, "hasUnsubmittedChanges": false,
+          "vessel": { "id": "A12345", "rssSnapshot": "A12345", "nameSnapshot": "ACHILLES", "externalMarkSnapshot": "A12345", "lengthOverallMetresSnapshot": null },
+          "trip": {},
+          "pairFishing": { "enabled": false, "pairVessel": null, "pairSkipperName": null },
+          "gears": [], "speciesNotLanded": [], "artifacts": [],
+          "createdAt": "2026-11-11T10:00:00Z", "createdBy": "user-1",
+          "updatedAt": "2026-11-11T10:00:00Z", "updatedBy": "user-1",
+          "submittedAt": null, "submittedBy": null, "completedAt": null, "completedBy": null,
+          "displayStatus": "Draft", "sectionCompletion": { "trip": false, "pairFishing": true, "gears": false },
+          "completedSections": [], "incompleteSections": ["trip", "gears"],
+          "progress": { "hasUnsubmittedChanges": false, "numberOfSubmissions": 0, "incompleteGearAssociationIds": [], "currentIncompleteGearAssociationId": null, "allGearsComplete": false },
+          "submissionEligible": false
+        }
+        """.utf8)
+        // swiftlint:disable:next force_try
+        return try! CatchRecordTransport.makeDecoder().decode(RetrieveCatchRecordResponseDTO.self, from: json)
+    }
+
     /// Records every call made to it and lets each call site configure what `createDraft`/
     /// `replaceCatchRecord`/`submit`/`retrieveCatchRecord` return or throw — the real
     /// `CatchRecordServicing` doubles (`StubCatchRecordService`/`FailingCatchRecordService`) can't
@@ -117,6 +145,10 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         private(set) var retrieveCallCount = 0
         private(set) var abandonDraftCallCount = 0
         private(set) var idempotencyKeysSeen: [String?] = []
+        /// The `catchRecordReference` each `createDraft` call was made with, in call order — used
+        /// to assert the coordinator never forwards a reference the Catch Recording Service is
+        /// guaranteed to reject (see `CatchRecordSubmissionCoordinator.servicePatternCompatibleReference(_:)`).
+        private(set) var catchRecordReferencesSeen: [String?] = []
         /// The `expectedVersion` each `submit` call was made with, in call order — used to assert
         /// the queue reuses `replaceCatchRecord`'s own returned version, never a stale one.
         private(set) var submitExpectedVersionsSeen: [Int] = []
@@ -130,12 +162,13 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
             CatchRecordListResponseDTO(items: [], limit: 20, count: 0)
         }
 
-        func createDraft(vesselId _: String, catchRecordReference _: String?, idempotencyKey: String?) async throws -> StandardSaveResponseDTO {
+        func createDraft(vesselId _: String, catchRecordReference: String?, idempotencyKey: String?) async throws -> StandardSaveResponseDTO {
             if let createDraftGate {
                 await createDraftGate.wait()
             }
             createDraftCallCount += 1
             idempotencyKeysSeen.append(idempotencyKey)
+            catchRecordReferencesSeen.append(catchRecordReference)
             return try createDraftResult.get()
         }
 
@@ -196,6 +229,8 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
     ) -> CatchRecordSubmissionCoordinator {
         CatchRecordSubmissionCoordinator(
             service: service, draftStore: draftStore, vesselProvider: StubVesselProvider(),
+            statisticalAreaResolver: StubStatisticalAreaReferenceResolver(), gearReferenceResolver: StubGearReferenceResolver(),
+            speciesReferenceResolver: StubSpeciesReferenceResolver(),
             isOnline: isOnline, logSink: logSink
         )
     }
@@ -220,6 +255,108 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(service.submitCallCount, 1)
         let summaries = try await draftStore.allRecords()
         XCTAssertEqual(summaries.first?.displayStatus, .submitted)
+    }
+
+    /// Regression test for ADR-0028 addendum "Gear reference id fix, take two": a gear catch
+    /// persisted with a **stale/wrong** `GearOption.referenceId` (e.g. a favourite saved before
+    /// that fix shipped) must still submit successfully, because the coordinator resolves the
+    /// gear's real reference id **fresh** from `gearReferenceResolver` at submission time and never
+    /// trusts the persisted snapshot directly.
+    func test_submitNow_whenGearHasAStalePersistedReferenceId_stillSucceeds_usingTheFreshlyResolvedId() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse(version: 2))
+        let sut = CatchRecordSubmissionCoordinator(
+            service: service, draftStore: draftStore, vesselProvider: StubVesselProvider(),
+            statisticalAreaResolver: StubStatisticalAreaReferenceResolver(), gearReferenceResolver: StubGearReferenceResolver(),
+            speciesReferenceResolver: StubSpeciesReferenceResolver(),
+            isOnline: { true }
+        )
+        let draft = makeDraft()
+        draft.gearCatches[0].gear = GearOption(
+            id: "seine-nets", name: "Seine nets", apiMetadata: .init(referenceId: "stale-wrong-id")
+        )
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
+    }
+
+    /// Regression test for ADR-0028 addendum "Species reference id fix": a species caught
+    /// persisted with a **stale/fabricated** `SpeciesOption.id` (e.g. a favourite saved before the
+    /// 2026-12 `AddSpeciesViewModel.selectedSpecies` fix, where `id` was fabricated as a copy of
+    /// the display name) must still submit successfully, because the coordinator resolves the
+    /// species' real reference id **fresh** from `speciesReferenceResolver` at submission time and
+    /// never trusts the persisted snapshot directly. This is exactly the bug that caused a real
+    /// `502 UPSTREAM_INVALID_RESPONSE` against the dev backend (see
+    /// `docs/dev-handoff/2026-12-species-reference-id-fabrication-502.md`).
+    func test_submitNow_whenSpeciesHasAStaleFabricatedId_stillSucceeds_usingTheFreshlyResolvedId() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse(version: 2))
+        let sut = CatchRecordSubmissionCoordinator(
+            service: service, draftStore: draftStore, vesselProvider: StubVesselProvider(),
+            statisticalAreaResolver: StubStatisticalAreaReferenceResolver(), gearReferenceResolver: StubGearReferenceResolver(),
+            speciesReferenceResolver: StubSpeciesReferenceResolver(),
+            isOnline: { true }
+        )
+        let draft = makeDraft()
+        // Fabricated id = display name — exactly what `SpeciesOption.init(name:)` produced before
+        // `AddSpeciesViewModel.selectedSpecies`'s 2026-12 fix.
+        draft.gearCatches[0].speciesCaught = [
+            SpeciesOption(id: "Atlantic cod (COD)", name: "Atlantic cod (COD)", weights: .init(aboveMinimumKg: "250"))
+        ]
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
+        XCTAssertEqual(service.replaceCallCount, 1)
+    }
+
+
+    /// and persisted **before** the 2026-12 format change — the old `{RSS}-{DDMMYYYY}-{HHMMSS}`
+    /// shape, e.g. `A12345-27072026-150815`, with no `GBR` prefix and a 4-digit year — must never
+    /// reach `createDraft`, since the service is guaranteed to reject it with
+    /// `400 INVALID_REQUEST` (ADR-0026). The service auto-generates its own canonical reference
+    /// when the field is omitted (see
+    /// `CatchRecordSubmissionCoordinator.servicePatternCompatibleReference(_:)`).
+    func test_submitNow_whenLocalReferenceDoesNotMatchServicePattern_omitsItFromCreateDraft() async throws {
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse(version: 2))
+        let sut = makeSUT(service: service)
+        let draft = makeDraft()
+        draft.catchRecordReference = "A12345-27072026-150815"
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(service.catchRecordReferencesSeen, [nil], "a pre-amendment, non-matching local reference must never reach createDraft")
+    }
+
+    /// The standard case since the 2026-12 format change: `CatchRecordReferenceGenerator` always
+    /// produces a reference matching the Catch Recording Service's required shape, so `createDraft`
+    /// must forward it rather than discarding a perfectly valid, client-chosen reference.
+    func test_submitNow_whenLocalReferenceMatchesServicePattern_forwardsItToCreateDraft() async throws {
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse(version: 2))
+        let sut = makeSUT(service: service)
+        let draft = makeDraft()
+        draft.catchRecordReference = "GBR-A12345-270726-150815"
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(service.catchRecordReferencesSeen, ["GBR-A12345-270726-150815"])
     }
 
     /// Regression test: `submit` must always carry the version `replaceCatchRecord` itself just
@@ -291,6 +428,29 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(summaries.first?.submissionCount, 2)
     }
 
+    /// Regression test: a retry against a server record created by an earlier, incomplete attempt
+    /// (trip section never saved) must still reconcile successfully — `resolveConflict`'s decode of
+    /// the service's genuine `trip: {}` initial-draft shape must not throw, and the retry must
+    /// proceed to replace/submit rather than failing permanently with `unknown_api_error`.
+    func test_submitNow_whenRetrievedRecordHasAnEmptyTripSection_stillReconcilesAndRetries() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .success(makeSaveResponse())
+        service.replaceResult = .success(makeSaveResponse(version: 1))
+        service.submitResult = .success(makeSubmissionResponse())
+        let sut = makeSUT(service: service, draftStore: draftStore)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5) // first attempt creates the server record
+
+        service.retrieveResult = .success(makeRetrieveResponseWithEmptyTripSection(status: .draft, version: 9))
+        await sut.enqueue(draft)
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .submitted(SubmissionReceiptLocator(catchRecordId: "server-1", submissionNumber: 1)))
+        XCTAssertEqual(service.replaceExpectedVersionsSeen.last, 9, "replace must use the live version from the empty-trip retrieve response")
+    }
+
     // MARK: - Vessel resolution (ADR-0024/ADR-0028 — real, API-sourced vessels)
 
     /// A draft persisted before `CatchRecordDraft.vesselSnapshot` existed only has a vessel
@@ -301,7 +461,11 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         service.replaceResult = .success(makeSaveResponse(version: 1))
         service.submitResult = .success(makeSubmissionResponse())
         let provider = StubVesselProvider(vessels: [VesselOption(id: "v-1", name: "ACHILLES", registrationNumber: "A12345")])
-        let sut = CatchRecordSubmissionCoordinator(service: service, draftStore: InMemoryCatchRecordDraftStore(), vesselProvider: provider, isOnline: { true })
+        let sut = CatchRecordSubmissionCoordinator(
+            service: service, draftStore: InMemoryCatchRecordDraftStore(), vesselProvider: provider,
+            statisticalAreaResolver: StubStatisticalAreaReferenceResolver(), gearReferenceResolver: StubGearReferenceResolver(),
+            speciesReferenceResolver: StubSpeciesReferenceResolver(), isOnline: { true }
+        )
         let draft = makeDraft()
         draft.vesselSnapshot = nil // simulate a pre-ADR-0028 draft: name only
         await sut.enqueue(draft)
@@ -314,7 +478,10 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
     func test_submitNow_whenVesselCannotBeResolvedAtAll_failsPermanently() async throws {
         let sut = CatchRecordSubmissionCoordinator(
             service: SpyCatchRecordService(), draftStore: InMemoryCatchRecordDraftStore(),
-            vesselProvider: StubVesselProvider(vessels: []), isOnline: { true }
+            vesselProvider: StubVesselProvider(vessels: []), statisticalAreaResolver: StubStatisticalAreaReferenceResolver(),
+            gearReferenceResolver: StubGearReferenceResolver(),
+            speciesReferenceResolver: StubSpeciesReferenceResolver(),
+            isOnline: { true }
         )
         let draft = makeDraft()
         draft.vesselSnapshot = nil
@@ -354,6 +521,22 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
         XCTAssertEqual(outcome, .queued)
         let pendingIDs = try await draftStore.pendingSubmissionLocalIDs()
         XCTAssertEqual(pendingIDs, [draft.localID])
+    }
+
+    /// A `403 Forbidden` (authenticated but not entitled — e.g. a missing app role/scope, see
+    /// ADR-0024's reference-data token-sharing note) is never retried like a `401`: the token is
+    /// valid, so retrying with the same token would fail identically forever. Reverted to Draft
+    /// like any other genuine, non-transient permission failure.
+    func test_submitNow_whenServiceThrowsForbidden_returnsFailedPermanently() async throws {
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.response(status: 403, details: nil))
+        let sut = makeSUT(service: service)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        let outcome = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(outcome, .failedPermanently)
     }
 
     /// Regression test for the bug where submitting always showed "Could not submit your catch
@@ -858,7 +1041,43 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         _ = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_unauthorized retry=true"])
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_unauthorized retry=true detail=HTTP 401, no decodable error envelope"])
+    }
+
+    /// Mirrors `test_submitNow_whenServiceThrowsForbidden_returnsFailedPermanently`: a `403` is
+    /// logged with its own stable error code (`submission_forbidden`, distinct from
+    /// `submission_unauthorized`) and `retry=false`, so diagnostics can tell "no valid token" apart
+    /// from "valid token, not entitled" (e.g. a missing app role/scope on the Entra side).
+    func test_submitNow_whenServiceThrowsForbidden_logsSubmissionForbidden_withRetryFalse() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(APIError.response(status: 403, details: nil))
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=submission_forbidden retry=false detail=HTTP 403, no decodable error envelope"])
+    }
+
+    /// When the failing response carries the backend's own correlation id (see
+    /// `CatchRecordErrorEnvelope.decodeDetails`), it must be included in the log line so the id can
+    /// be quoted to the backend team — but never when the response had no decodable envelope at all
+    /// (a gateway-level rejection, which still produces a useful log line without one).
+    func test_submitNow_whenFailureCarriesATraceId_includesItInTheLogLine() async throws {
+        let logSink = RecordingNetworkLogSink()
+        let service = SpyCatchRecordService()
+        service.createDraftResult = .failure(
+            APIError.response(status: 403, details: APIErrorDetails(code: "forbidden", traceId: "abc-123", dataset: nil, retryable: false))
+        )
+        let sut = makeSUT(service: service, logSink: logSink)
+        let draft = makeDraft()
+        await sut.enqueue(draft)
+
+        _ = await sut.submitNow(localID: draft.localID, timeout: 5)
+
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=forbidden retry=false traceId=abc-123"])
     }
 
     /// Mirrors `test_submitNow_whenServiceThrowsANonRetryableAPIError_returnsFailedPermanently`: a
@@ -873,7 +1092,7 @@ final class CatchRecordSubmissionCoordinatorTests: XCTestCase {
 
         _ = await sut.submitNow(localID: draft.localID, timeout: 5)
 
-        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=unknown_api_error retry=false"])
+        XCTAssertEqual(logSink.messages, ["Catch record submission failed: errorCode=unknown_api_error retry=false detail=bad input"])
     }
 
     /// Mirrors `test_submitNow_whenServiceThrowsANonAPIError_returnsFailedPermanently`: a totally

@@ -67,12 +67,24 @@ nonisolated struct VesselSnapshotDTO: Codable, Equatable, Sendable {
 /// `dateStarted`/`dateEnded` are modelled as plain `String`, not `Date` — the spec declares them as
 /// bare `{ type: string }` with no `format: date-time`, and their exact shape (date-only vs
 /// date-time) is not yet confirmed (see ADR-0025 "Open questions").
+///
+/// Every field is **optional**, even though the service's own `Trip` schema marks all five as
+/// `required` — confirmed against the Catch Recording Service's own source
+/// (`create-draft-catch-record.js`'s `buildNewDraft`) that a freshly-created draft is persisted with
+/// a genuinely empty `trip: {}` until the trip section has been saved at least once (mirrors
+/// `GearAssociationDTO.statisticalArea`'s own optionality for the same "exactly one once complete"
+/// reason). `required` only binds the request body a client sends on `PUT`/`PATCH`
+/// (`CatchRecordPayloadMapper` always supplies every field there); reading back a record whose trip
+/// section was never saved — e.g. `CatchRecordSubmissionCoordinator.resolveConflict(localID:
+/// serverID:)`'s `retrieveCatchRecord` on a retry against a draft from an earlier, incomplete
+/// attempt — must tolerate the service's own documented empty-object initial state rather than throw
+/// a `DecodingError.keyNotFound`.
 nonisolated struct TripDTO: Codable, Equatable, Sendable {
-    let startedAndFinishedToday: Bool
-    let dateStarted: String
-    let dateEnded: String
-    let departurePort: CatchRecordPortDTO
-    let returnPort: CatchRecordPortDTO
+    let startedAndFinishedToday: Bool?
+    let dateStarted: String?
+    let dateEnded: String?
+    let departurePort: CatchRecordPortDTO?
+    let returnPort: CatchRecordPortDTO?
 }
 
 /// `pairVessel`/`pairSkipperName` are **required and nullable** in the service's schema — a custom
@@ -197,15 +209,27 @@ nonisolated struct GearSnapshotDTO: Codable, Equatable, Sendable {
 
 /// One gear occurrence — the authoritative root for its characteristics, statistical area, and
 /// landed species.
+/// - `associationId` is **optional and omitted from the wire payload when `nil`** — never encoded as
+///   an explicit `null`. This app's save flow (`CatchRecordSubmissionCoordinator`) only ever creates a
+///   brand-new draft record and performs exactly one `PUT /v1/catch-records/{id}` against it before
+///   submitting, so there is never a previously-confirmed, server-issued `associationId` to retain.
+///   Per the Catch Recording Service's own source (`reconcile-gears.js`'s `hasClientAssociationId`/
+///   `buildNewGear`), omitting the key entirely is the documented, correct way to ask the server to
+///   mint a fresh association id for a new gear — a non-empty string that doesn't match any existing
+///   association on the record is instead rejected outright as "unknown/forged" (never silently
+///   treated as new). Previously this field always carried `gear.id` (the gear's own FAO code, e.g.
+///   `"TBB"`) instead of a real server-issued id, which can never match — every real app save was
+///   rejected with `422 SECTION_VALIDATION_FAILED`, confirmed against a live run
+///   (`docs/dev-handoff/2026-12-species-reference-id-fabrication-502.md`, "Gear association id fix").
 nonisolated struct GearAssociationDTO: Codable, Equatable, Sendable {
-    let associationId: String
+    let associationId: String?
     let gear: GearSnapshotDTO
     let characteristics: [CharacteristicDTO]
     let statisticalArea: StatisticalAreaDTO?
     let speciesCaught: [SpeciesWeightEntryDTO]
 
     init(
-        associationId: String,
+        associationId: String? = nil,
         gear: GearSnapshotDTO,
         characteristics: [CharacteristicDTO] = [],
         statisticalArea: StatisticalAreaDTO? = nil,
@@ -216,6 +240,31 @@ nonisolated struct GearAssociationDTO: Codable, Equatable, Sendable {
         self.characteristics = characteristics
         self.statisticalArea = statisticalArea
         self.speciesCaught = speciesCaught
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case associationId, gear, characteristics, statisticalArea, speciesCaught
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        associationId = try container.decodeIfPresent(String.self, forKey: .associationId)
+        gear = try container.decode(GearSnapshotDTO.self, forKey: .gear)
+        characteristics = try container.decodeIfPresent([CharacteristicDTO].self, forKey: .characteristics) ?? []
+        statisticalArea = try container.decodeIfPresent(StatisticalAreaDTO.self, forKey: .statisticalArea)
+        speciesCaught = try container.decodeIfPresent([SpeciesWeightEntryDTO].self, forKey: .speciesCaught) ?? []
+    }
+
+    /// Uses `encodeIfPresent` for `associationId` so a `nil` value is **omitted** from the JSON body,
+    /// never encoded as an explicit `null` — see the type's doc comment for why that distinction
+    /// matters to the server's `reconcile-gears.js`.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(associationId, forKey: .associationId)
+        try container.encode(gear, forKey: .gear)
+        try container.encode(characteristics, forKey: .characteristics)
+        try container.encodeIfPresent(statisticalArea, forKey: .statisticalArea)
+        try container.encode(speciesCaught, forKey: .speciesCaught)
     }
 }
 

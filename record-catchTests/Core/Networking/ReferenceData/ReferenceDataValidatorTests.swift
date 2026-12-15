@@ -46,12 +46,15 @@ final class ReferenceDataValidatorTests: XCTestCase {
         try ReferenceDataValidator.validateVesselItemCount(itemCount: 0, manifestEntry: entry)
     }
 
-    func test_validateVesselItemCount_throwsMismatch_whenCountDiffersFromManifest() {
+    /// The manifest-vs-actual cross-check is temporarily disabled (see
+    /// `validateVesselItemCount`'s doc comment, ADR-0028 addendum "vessels must never gate Home")
+    /// — a mismatch must never throw while that's the case, unlike every other dataset's
+    /// `validateItemCount`.
+    func test_validateVesselItemCount_neverThrows_whenCountDiffersFromManifest() throws {
         let entry = makeManifestEntry(itemCount: 5)
-        XCTAssertThrowsError(try ReferenceDataValidator.validateVesselItemCount(itemCount: 3, manifestEntry: entry)) {
-            XCTAssertEqual($0 as? ReferenceDataValidationError, .itemCountMismatch(dataset: "vessels", expected: 5, actual: 3))
-        }
+        try ReferenceDataValidator.validateVesselItemCount(itemCount: 3, manifestEntry: entry)
     }
+
 
     // MARK: validateUniqueIdentifiers
 

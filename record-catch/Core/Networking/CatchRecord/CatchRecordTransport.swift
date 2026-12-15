@@ -8,6 +8,9 @@
 //
 
 import Foundation
+#if DEBUG
+import OSLog
+#endif
 
 /// The result of a successful `CatchRecordTransport.sendExpectingBinary(_:decoder:accepting:maxBytes:)`
 /// call (ADR-0029) — the raw bytes plus the response's (allow-listed, normalised) `Content-Type`,
@@ -24,6 +27,19 @@ nonisolated struct CatchRecordTransport: Sendable {
     let httpClient: HTTPPerforming
     let tokenProvider: AuthTokenProviding
     let logger: NetworkLogger
+
+    #if DEBUG
+    /// **DEBUG builds only** — never compiled into a release/TestFlight/App Store build (security
+    /// instructions.md: "strip verbose logging from release"). Prints the full outgoing request
+    /// body and, on failure, the full raw response body (including the server's `details[]`
+    /// field-level validation issues that `CatchRecordErrorEnvelope` otherwise deliberately drops —
+    /// see its doc comment) at `.debug` log level, which Console/OSLog hides by default unless the
+    /// app's debug logging level is explicitly enabled (DEFRA mobile "support a configurable debug
+    /// logging level" requirement). This is a developer diagnostic aid only — never used to decide
+    /// app behaviour, and the catch record payload itself is operational fishing data, not a
+    /// credential/token/secret.
+    private static let debugLogger = Logger(subsystem: "uk.gov.defra.record-catch", category: "networking-debug")
+    #endif
 
     /// Decodes ISO 8601 timestamps the Catch Recording Service may send with or without fractional
     /// seconds (e.g. `2026-11-11T10:00:00Z` or `2026-11-11T10:00:00.000Z`) — `Foundation`'s built-in
@@ -169,12 +185,25 @@ nonisolated struct CatchRecordTransport: Sendable {
         let path = request.url?.path ?? "unknown"
         let startedAt = Date()
 
+        #if DEBUG
+        if let body = request.httpBody, let bodyString = String(data: body, encoding: .utf8) {
+            Self.debugLogger.debug("\(method, privacy: .public) \(path, privacy: .public) request body: \(bodyString, privacy: .public)")
+        }
+        #endif
+
         do {
             let (data, response) = try await httpClient.send(request)
             let duration = Date().timeIntervalSince(startedAt)
             let statusCode = response.statusCode
             let isSuccess = (200..<300).contains(statusCode)
             let details = isSuccess ? nil : CatchRecordErrorEnvelope.decodeDetails(from: data, decoder: decoder)
+
+            #if DEBUG
+            if !isSuccess {
+                let bodyString = String(data: data, encoding: .utf8) ?? "<non-utf8 body, \(data.count) bytes>"
+                Self.debugLogger.debug("\(method, privacy: .public) \(path, privacy: .public) -> \(statusCode, privacy: .public) response body: \(bodyString, privacy: .public)")
+            }
+            #endif
 
             logger.log(NetworkLogEntry(
                 method: method,

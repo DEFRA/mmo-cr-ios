@@ -230,11 +230,11 @@ final class CatchRecordEndpointTests: XCTestCase {
     // MARK: Path-prefixed base URL (CDP gateway)
 
     func test_preservesBasePathPrefix() {
-        let prefixedBaseURL = URL(string: "https://mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-record-service")!
+        let prefixedBaseURL = URL(string: "https://mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-recording-service")!
         let request = makeCatchRecordRequest(route: .retrieveCatchRecord(catchRecordId: "abc"), baseURL: prefixedBaseURL, bearerToken: nil)
         XCTAssertEqual(
             request.url?.absoluteString,
-            "https://mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-record-service/v1/catch-records/abc"
+            "https://mmo-cr-catch-recording-service.api.dev.cdp-int.defra.cloud/catch-recording-service/v1/catch-records/abc"
         )
     }
 }

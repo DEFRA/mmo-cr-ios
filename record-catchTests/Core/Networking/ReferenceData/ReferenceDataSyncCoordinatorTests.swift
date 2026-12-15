@@ -431,6 +431,25 @@ final class ReferenceDataSyncCoordinatorTests: XCTestCase {
         XCTAssertFalse(sut.isDeviceOnline)
     }
 
+    /// Exercises `tokenProvider`'s default value (`makeDefaultTokenProvider()`) — every other
+    /// `.make(...)` test above injects an explicit `NilAuthTokenProvider` for determinism, which
+    /// never executes the default-value expression itself. `RecordCatchApp` always supplies the
+    /// real provider explicitly (see `make`'s doc comment), so this only confirms the default
+    /// compiles and runs to produce a usable coordinator — not which concrete provider it resolves
+    /// to.
+    @MainActor
+    func test_make_withNoTokenProviderSupplied_usesItsDefault_andReturnsAUsableCoordinator() throws {
+        let store = try makeStore()
+        let monitor = record_catch.StubConnectivityMonitor(isOnline: true)
+
+        let sut = ReferenceDataSyncCoordinator.make(
+            store: store, connectivityMonitor: monitor, configuration: Self.unconfiguredConfiguration
+        )
+
+        XCTAssertEqual(sut.status, .idle)
+        XCTAssertTrue(sut.isDeviceOnline)
+    }
+
     // MARK: Factory logging (DEFRA "must log errors" requirement — security.instructions.md)
     //
     // Mirrors `CatchRecordServicesFactoryTests`'s own "not configured" logging test — without this,

@@ -372,6 +372,81 @@ final class CatchRecordDTOsTests: XCTestCase {
         XCTAssertTrue(association.speciesCaught.isEmpty)
     }
 
+    // MARK: GearAssociationDTO — custom Codable (associationId omitted, never an explicit null)
+
+    /// A brand-new gear (no server-issued `associationId` yet) must **omit** the key entirely on
+    /// encode — never send an explicit `null` — see the type's doc comment for why
+    /// `reconcile-gears.js` requires the key to be absent, not null, to mint a fresh association id.
+    func test_gearAssociationDTO_encode_omitsAssociationId_whenNil() throws {
+        let association = GearAssociationDTO(gear: GearSnapshotDTO(id: "g1", codeSnapshot: "GN", nameSnapshot: "Gill net"))
+
+        let data = try makeEncoder().encode(association)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertFalse(json.keys.contains("associationId"))
+    }
+
+    func test_gearAssociationDTO_encode_includesAssociationId_whenPresent() throws {
+        let association = GearAssociationDTO(associationId: "a1", gear: GearSnapshotDTO(id: "g1", codeSnapshot: "GN", nameSnapshot: "Gill net"))
+
+        let data = try makeEncoder().encode(association)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        XCTAssertEqual(json["associationId"] as? String, "a1")
+    }
+
+    func test_gearAssociationDTO_decode_treatsAssociationIdAbsent_asNil() throws {
+        let json = Data("""
+        {
+          "gear": { "id": "g1", "codeSnapshot": "GN", "nameSnapshot": "Gill net" },
+          "characteristics": [],
+          "speciesCaught": []
+        }
+        """.utf8)
+
+        let decoded = try makeDecoder().decode(GearAssociationDTO.self, from: json)
+
+        XCTAssertNil(decoded.associationId)
+        XCTAssertEqual(decoded.gear.id, "g1")
+        XCTAssertTrue(decoded.characteristics.isEmpty)
+        XCTAssertNil(decoded.statisticalArea)
+        XCTAssertTrue(decoded.speciesCaught.isEmpty)
+    }
+
+    func test_gearAssociationDTO_decode_readsEveryFieldWhenPresent() throws {
+        let json = Data("""
+        {
+          "associationId": "a1",
+          "gear": { "id": "g1", "codeSnapshot": "GN", "nameSnapshot": "Gill net" },
+          "characteristics": [{ "characteristicId": "c1", "nameSnapshot": "Mesh size", "value": 80, "unitSnapshot": "mm" }],
+          "statisticalArea": { "id": "25719", "codeSnapshot": "27.7.e", "nameSnapshot": "VII e" },
+          "speciesCaught": [{ "id": "s1", "faoCodeSnapshot": "COD", "nameSnapshot": "Cod" }]
+        }
+        """.utf8)
+
+        let decoded = try makeDecoder().decode(GearAssociationDTO.self, from: json)
+
+        XCTAssertEqual(decoded.associationId, "a1")
+        XCTAssertEqual(decoded.characteristics.count, 1)
+        XCTAssertEqual(decoded.statisticalArea?.codeSnapshot, "27.7.e")
+        XCTAssertEqual(decoded.speciesCaught.count, 1)
+    }
+
+    func test_gearAssociationDTO_encode_roundTripsThroughDecode() throws {
+        let original = GearAssociationDTO(
+            associationId: "a1",
+            gear: GearSnapshotDTO(id: "g1", codeSnapshot: "GN", nameSnapshot: "Gill net"),
+            characteristics: [CharacteristicDTO(characteristicId: "c1", nameSnapshot: "Mesh size", value: .number(80))],
+            statisticalArea: StatisticalAreaDTO(id: "25719", codeSnapshot: "27.7.e", nameSnapshot: "VII e"),
+            speciesCaught: [SpeciesWeightEntryDTO(id: "s1", faoCodeSnapshot: "COD", nameSnapshot: "Cod")]
+        )
+
+        let data = try makeEncoder().encode(original)
+        let decoded = try makeDecoder().decode(GearAssociationDTO.self, from: data)
+
+        XCTAssertEqual(decoded, original)
+    }
+
     func test_speciesWeightEntryDTO_defaultsOptionalWeightsToNil() {
         let entry = SpeciesWeightEntryDTO(id: "s1", faoCodeSnapshot: "COD", nameSnapshot: "Cod")
 

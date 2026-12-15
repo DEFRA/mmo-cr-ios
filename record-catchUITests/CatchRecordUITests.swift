@@ -641,8 +641,7 @@ final class CatchRecordUITests: XCTestCase {
         static let heading = "CatchRecord.removeSpecies.heading"
         static let codOption = "CatchRecord.removeSpecies.option.atlantic cod (cod)"
         static let bassOption = "CatchRecord.removeSpecies.option.seabass (bss)"
-        static let delete = "CatchRecord.removeSpecies.delete"
-        static let cancel = "CatchRecord.removeSpecies.cancel"
+        static let saveContinue = "CatchRecord.removeSpecies.saveContinue"
         static let error = "CatchRecord.removeSpecies.error"
         static let confirmDelete = "CatchRecord.removeSpecies.confirmDelete"
         static let cancelDeleteConfirm = "CatchRecord.removeSpecies.cancelDeleteConfirm"
@@ -662,26 +661,12 @@ final class CatchRecordUITests: XCTestCase {
     }
 
     @MainActor
-    func test_removeSpecies_cancel_returnsToWeightsScreenWithNoChanges() {
-        let app = launch("-uiTestCatchRecordRecordSpeciesWeights")
-
-        app.buttons[RemoveSpeciesID.removeLink].tap()
-        XCTAssertTrue(element(app, RemoveSpeciesID.heading).waitForExistence(timeout: 5))
-
-        app.buttons[RemoveSpeciesID.cancel].tap()
-
-        XCTAssertTrue(element(app, RemoveSpeciesID.weightsHeading).waitForExistence(timeout: 5))
-        // The link that was tapped to get here still shows — nothing was removed.
-        XCTAssertTrue(app.buttons[RemoveSpeciesID.removeLink].exists)
-    }
-
-    @MainActor
     func test_removeSpecies_deleteWithNoSelection_showsInlineError() {
         let app = launch("-uiTestCatchRecordRemoveSpecies")
 
-        let deleteButton = app.buttons[RemoveSpeciesID.delete]
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
-        deleteButton.tap()
+        let saveContinueButton = app.buttons[RemoveSpeciesID.saveContinue]
+        XCTAssertTrue(saveContinueButton.waitForExistence(timeout: 5))
+        saveContinueButton.tap()
 
         XCTAssertTrue(element(app, RemoveSpeciesID.error).waitForExistence(timeout: 5))
         // Did not present the confirmation dialog.
@@ -695,7 +680,7 @@ final class CatchRecordUITests: XCTestCase {
         let codOption = element(app, RemoveSpeciesID.codOption)
         XCTAssertTrue(codOption.waitForExistence(timeout: 5))
         codOption.tap()
-        app.buttons[RemoveSpeciesID.delete].tap()
+        app.buttons[RemoveSpeciesID.saveContinue].tap()
 
         let confirmButton = element(app, RemoveSpeciesID.confirmDelete)
         XCTAssertTrue(confirmButton.waitForExistence(timeout: 5))
@@ -714,7 +699,7 @@ final class CatchRecordUITests: XCTestCase {
         XCTAssertTrue(codOption.waitForExistence(timeout: 5))
         codOption.tap()
         bassOption.tap()
-        app.buttons[RemoveSpeciesID.delete].tap()
+        app.buttons[RemoveSpeciesID.saveContinue].tap()
 
         let confirmButton = element(app, RemoveSpeciesID.confirmDelete)
         XCTAssertTrue(confirmButton.waitForExistence(timeout: 5))

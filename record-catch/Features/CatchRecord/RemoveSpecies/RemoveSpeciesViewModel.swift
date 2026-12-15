@@ -4,8 +4,10 @@ import Foundation
 ///
 /// Lists the species already saved to this gear's catch in the journey draft
 /// (`draft.gearCatches[…].speciesCaught` — see ADR-0011), lets the user tick one or more to remove,
-/// then either "Delete" (validated, then confirmed via a destructive confirmation dialog — see
-/// `DraftActionViewModel` for the mirrored pattern) or "Cancel" (pops back with no changes).
+/// then "Save and continue" (validated, then confirmed via a destructive confirmation dialog — see
+/// `DraftActionViewModel` for the mirrored pattern, and `RemoveGearViewModel` for the single-button
+/// screen this mirrors). There is no separate "Cancel" step — the navigation bar's back button
+/// returns to the weights screen with no changes, same as `RemoveGearView`.
 ///
 /// Removing a species here only affects **this gear's** recorded catch; it does not remove the
 /// species from the shared favourites store, since the same species may still be used for another
@@ -98,10 +100,5 @@ final class RemoveSpeciesViewModel {
         } else {
             router.push(.recordSpeciesWeights(gear: gear, vessel: vessel, referenceNumber: referenceNumber))
         }
-    }
-
-    /// "Cancel" tapped: returns to the weights screen with no changes to the draft.
-    func cancel() {
-        router.pop()
     }
 }

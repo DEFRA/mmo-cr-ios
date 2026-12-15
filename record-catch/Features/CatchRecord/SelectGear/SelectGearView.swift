@@ -68,6 +68,11 @@ struct SelectGearView: View {
                 revealedContent: { option in variableMeasurementFields(forGearID: option.id) }
             )
 
+            LinkButton(title: languageStore.localized("catchRecord.selectGear.removeGear")) {
+                viewModel.removeGear()
+            }
+            .accessibilityIdentifier("\(identifierPrefix).removeGear")
+
             VStack(spacing: AppSpacing.small) {
                 PrimaryButton(title: languageStore.localized("catchRecord.saveContinue")) {
                     viewModel.submit()
@@ -79,11 +84,6 @@ struct SelectGearView: View {
                 }
                 .accessibilityIdentifier("\(identifierPrefix).addAnother")
             }
-
-            LinkButton(title: languageStore.localized("catchRecord.selectGear.removeGear")) {
-                viewModel.removeGear()
-            }
-            .accessibilityIdentifier("\(identifierPrefix).removeGear")
         }
     }
 

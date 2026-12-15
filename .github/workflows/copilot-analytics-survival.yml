@@ -19,7 +19,7 @@ jobs:
       contents: read
       pull-requests: read
       id-token: write
-    uses: DEFRA/mmo-cr-devops-common/.github/workflows/copilot-analytics-survival.yml@main
+    uses: DEFRA/mmo-cr-devops-common/.github/workflows/copilot-analytics-survival.yml@6574ad6dd1a0060480112f1a55723b631a976ab9 # main
     with:
       pr-number: ${{ fromJSON(inputs.pr-number || '0') }}
       ingest-url: ${{ vars.COPILOT_ANALYTICS_SURVIVAL_URL }}

@@ -556,16 +556,18 @@ final class CatchRecordSubmissionCoordinator: CatchRecordSubmissionQueuing {
 /// `@unchecked Sendable`, backed by a plain lock rather than actor isolation, so it can be safely
 /// shared between two independent, unstructured `Task`s without needing either of them to hop onto
 /// `CatchRecordSubmissionCoordinator`'s own `@MainActor` isolation just to settle the race.
-private final class SingleResumeBox<Outcome: Sendable>: @unchecked Sendable {
-    private let continuation: CheckedContinuation<Outcome, Never>
+/// Deliberately non-generic: Swift 6.3.3 (Xcode 26.6) crashes in the optimiser's `EarlyPerfInliner`
+/// on the generic version's `deinit`, breaking every Release (`-O`) build.
+private final class SingleResumeBox: @unchecked Sendable {
+    private let continuation: CheckedContinuation<CatchRecordSubmissionOutcome, Never>
     private let lock = NSLock()
     private var hasResumed = false
 
-    init(_ continuation: CheckedContinuation<Outcome, Never>) {
+    init(_ continuation: CheckedContinuation<CatchRecordSubmissionOutcome, Never>) {
         self.continuation = continuation
     }
 
-    func resume(with outcome: Outcome) {
+    func resume(with outcome: CatchRecordSubmissionOutcome) {
         lock.lock()
         defer { lock.unlock() }
         guard !hasResumed else { return }

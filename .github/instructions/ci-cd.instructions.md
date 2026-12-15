@@ -53,7 +53,7 @@ This is a **small team practising trunk-based development**. The model is delibe
   ship with the next bumped release. Once build and tests pass on `main`, *iOS CI* pushes the tag. A manual *iOS
   CI* run with `publish_release_tag: true` (default `false`) also publishes one. **CI only tags; it never starts a
   release.** Tag format:
-  **`vMAJOR.MINOR.PATCH-BUILD_BUILDNUMBER`** (e.g. `v2.0.0-BUILD_9`), derived from `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig` (ADR-0020).
+  **`vMAJOR.MINOR.PATCH-BUILD_BUILDNUMBER`** (e.g. `v2.0.0-BUILD_9`), derived from `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in the root `version.properties` (ADR-0031).
 - **Releases have one entry point: manual `workflow_dispatch` of *iOS Release* on a release tag** ("Use workflow
   from" → the tag). There is no tag-push trigger and no version input: the release fails unless it runs on a tag
   and that tag matches the version in the code at that tag.
@@ -62,7 +62,7 @@ This is a **small team practising trunk-based development**. The model is delibe
 - **POC exception (time-boxed):** tags — and therefore releases — may be published from non-`main` branches via a
   manual *iOS CI* run. **Hardening after the POC:** tag and release from `main` only (guard the tag job on
   `refs/heads/main` and require the Environments' deployment rule to match) — tracked in ADR-0011 "Post-POC
-  hardening" together with full-SHA Action pinning.
+  hardening". Every Action is pinned to a full commit SHA with a `# vX.Y.Z` comment (ADR-0031).
 - **Hotfixes** are a normal fix on `main` with incremented version/build numbers merged via PR, which publishes
   the tag as above. Because
   the trunk is always releasable, there is no separate hotfix branch to maintain.
@@ -74,20 +74,30 @@ This is a **small team practising trunk-based development**. The model is delibe
 
 ## Versioning
 
-- **Single source of truth in code** ([ADR-0011](../../docs/adr/0011-release-pipeline.md) §3a, amended by
-  [ADR-0020](../../docs/adr/0020-build-time-app-identity-configuration.md)): `MARKETING_VERSION`
-  (`CFBundleShortVersionString`) and `CURRENT_PROJECT_VERSION` (`CFBundleVersion`, build `N`) live in
-  `Config/Base.xcconfig`. Developers bump them in a PR; merging to `main` publishes the tag
+- **Single source of truth in code: `version.properties`** ([ADR-0031](../../docs/adr/0031-version-properties-and-config-revisions.md),
+  amending ADR-0011 §3a and ADR-0020): `MARKETING_VERSION` (`CFBundleShortVersionString`) and
+  `CURRENT_PROJECT_VERSION` (`CFBundleVersion` of the compiled archive, build `N`) live in the root
+  `version.properties` (xcconfig syntax), which `Config/Base.xcconfig` `#include`s. The app target must not set
+  either key (`project_config_test.rb` and `verify-app-version.sh` enforce it), and nobody edits Version/Build in
+  Xcode's General tab. Developers bump the file in a PR; merging to `main` publishes the tag
   `v<marketing>-BUILD_<N>`, and the release workflow validates the tag against the file.
-- **External promotion build number is `N.1`** ([ADR-0021](../../docs/adr/0021-compile-once-configure-at-promotion.md)):
-  the promoted package of build `N` is uploaded as `N.1` (a valid `CFBundleVersion` — up to three
-  period-separated integers), keeping it unique within the App Store Connect app and traceable to the tag.
+- **TestFlight build numbers are `N.R.0` (internal) and `N.R.1` (external and App Store)** (ADR-0031): build `N`
+  from the tag, the run's **config revision R**, then 0/1 for internal/external — positional, never calculated. R is
+  the number of earlier *iOS Release* runs on the tag (optional `config_revision` override, 0–99, for recovery),
+  identical for every attempt of a run.
+- **Configuration-only release = a new *iOS Release* run on the same tag.** No source change, no new tag, no
+  recompile of a different commit; it ships as the next R. A re-run never ships new configuration: a stage whose
+  build is already in TestFlight skips the upload with a ⚠️ run warning.
+- **A submitted or published marketing version cannot take a new build.** Prod stages stop with an error if the App
+  Store version for `MARKETING_VERSION` is waiting for/in review, pending release or live; raise
+  `MARKETING_VERSION`.
 - **Do not query App Store Connect for the build number** — a network lookup adds a race between concurrent
   releases and pulls release credentials into a step that does not need them.
 - **Every non-Dependabot PR must bump the version.** *iOS CI* fails the PR if its release tag already exists or its
   build is not higher than the target branch's; Dependabot PRs are exempt and ship with the next bump.
 - **The one rule that must hold:** for a given marketing version each uploaded build number must be
-  **unique and higher** than the previous upload for that version. Never reuse or hand-edit a released value.
+  **unique** (App Store Connect treats `40.1` and `40.1.0` as the same number; lookups check every spelling).
+  Never reuse or hand-edit a released value.
 - **Commit SHA is traceability, not the build number.** Embed the short Git SHA as read-only `Info.plist`
   metadata (`GitCommitSHA`). A SHA is hexadecimal and non-monotonic, so it can never be `CFBundleVersion`.
 
@@ -110,12 +120,13 @@ lookup.
   `CR_APP_CFG_<KEY>` (e.g. `CR_APP_CFG_API_BASE_URL`), allow-listed in `Config/app-config.schema.json`,
   validated by Fastlane and written into `MMOCRAppConfig` after archiving. Variables only — never secrets.
   Set them on Environments only, never at repository or organisation level.
-- **Compile once, configure at promotion.** Each app is compiled **once** per release (build `N`, internal
-  TestFlight). Promotion to external TestFlight re-uses that **same archive**: Fastlane replaces
-  `MMOCRAppConfig` with the external stage's values, sets the build to `N.1`, re-signs and uploads. **No compiler
+- **Compile once, configure at promotion.** Each app is compiled **once** per release run (archive build `N`,
+  uploaded internally as `N.R.0`). Promotion to external TestFlight re-uses that **same archive**: Fastlane replaces
+  `MMOCRAppConfig` with the external stage's values, sets the build to `N.R.1`, re-signs and uploads.
+  *Re-run all jobs* reuses the run's archive instead of recompiling. **No compiler
   runs.** The promotion job must prove it: identical Mach-O UUID, `codesign --verify --deep --strict`, the
   packaged config equal to the validated values, and every internal-only host absent from the external package.
-- **Build once from external to App Store.** The Prod App Store submission is the **same `N.1` upload** the
+- **Build once from external to App Store.** The Prod App Store submission is the **same `N.R.1` upload** the
   sanity testers used.
 - **Vocabulary:** say **"no recompile" / "same compiled code"** for internal → external, and reserve
   **"build once"** for the same-upload external → App Store step.
@@ -155,10 +166,10 @@ ios-release.yml (manual dispatch on a tag; inputs dev / test / prod, all ticked 
   ├─ compile (matrix per app)      [env: release-build — no gate]       each selected app compiled ONCE → encrypted archive
   ├─ dev                           [env: dev — no gate]                 Dev N → internal + external TestFlight (Dev)
   ├─ test                          [env: test — APPROVAL A]             Test N → internal TestFlight (Test)
-  │  perf-test                     [env: perf-test — APPROVAL B]        same archive → Perf-Test config, N.1 → external
+  │  perf-test                     [env: perf-test — APPROVAL B]        same archive → Perf-Test config, N.R.1 → external
   └─ ext-test                      [env: ext-test — APPROVAL C]         Prod N → internal TestFlight (Ext-Test)
-     pre-prod                      [env: pre-prod — APPROVAL D]         same archive → Prod config, N.1 → external (sanity)
-     production                    [env: production — APPROVAL E]       SAME N.1 upload → App Store (phased release)
+     pre-prod                      [env: pre-prod — APPROVAL D]         same archive → Prod config, N.R.1 → external (sanity)
+     production                    [env: production — APPROVAL E]       SAME N.R.1 upload → App Store (phased release)
   ▼
 monitor (App Store Connect metrics + crash reporting)  ──▶  hotfix = fix on main + higher patch tag
 ```
@@ -185,7 +196,7 @@ determines the backend.
 | `perf-test` | `ios-release` · `perf-test` | Perf-Test | **Required reviewer** (B) |
 | `ext-test` | `ios-release` · `ext-test` | Ext-Test | **Required reviewer** (C); prevent self-approval |
 | `pre-prod` | `ios-release` · `pre-prod` | Prod | **Required reviewer** (D) |
-| `production` | `ios-release` · `production` | — (submits `N.1` as-is) | **Required business/release reviewer** (E); prevent self-approval + admin bypass |
+| `production` | `ios-release` · `production` | — (submits `N.R.1` as-is) | **Required business/release reviewer** (E); prevent self-approval + admin bypass |
 
 `release-build` is a seventh, ungated Environment for the compile job; every Environment that handles an archive
 holds the same `ARCHIVE_ENCRYPTION_KEY`.
@@ -205,7 +216,7 @@ holds the same `ARCHIVE_ENCRYPTION_KEY`.
   testers, subject to TestFlight Beta App Review). Provide tester-friendly release notes ("what to test",
   "known limitations", environment details, feedback channel). TestFlight builds stay available for a
   limited window (currently up to 90 days).
-- **App Store** for production: submit the **Prod app's `N.1` upload** (the one sanity-tested on external
+- **App Store** for production: submit the **Prod app's `N.R.1` upload** (the one sanity-tested on external
   TestFlight) via `upload_to_app_store`, submitted for review then released in phases. Uploading a build,
   submitting a version for review, and releasing an approved version are **three separate actions** — model
   them separately in automation and runbooks.
@@ -306,7 +317,7 @@ step**; if adopted, run it against the signed IPA before the production gate.
   Bundler dependencies (only where cache keys prevent unsafe cross-context restoration).
 - Use `concurrency:` groups to cancel superseded PR runs but **never** cancel an in-flight release run.
 - Every release must be traceable end to end: **release tag → commit SHA → workflow run → marketing
-  version → build number (`N` / `N.1`) → Mach-O UUID → App Store Connect build → TestFlight groups &
+  version → build number (`N.R.0` / `N.R.1`) → Mach-O UUID → App Store Connect build → TestFlight groups &
   sign-off → App Store version & release status**.
 
 ## Real-device testing & data residency (optional maturity step)
@@ -342,9 +353,9 @@ Record at least these as ADRs under `docs/adr/`:
 - [ ] Workflow YAML is valid, least-privilege (`permissions:`), and pins Actions (full commit SHA) + tool versions
 - [ ] Secrets are Environment-scoped per stage, never committed, never logged
 - [ ] Trunk-based/tag-driven model preserved — no release branch introduced
-- [ ] Versions come from `Config/Base.xcconfig` and the tag; external promotions use `N.1` (no App Store Connect query); `GitCommitSHA` embedded as traceability metadata
+- [ ] Versions come from `version.properties` and the tag; uploads are `N.R.0` / `N.R.1` with R from the run history (no App Store Connect query); `GitCommitSHA` embedded as traceability metadata
 - [ ] The gated Environments (`test`, `perf-test`, `ext-test`, `pre-prod`, `production`) remain gated by manual approval (`dev` is ungated), with self-approval prevented where supported
-- [ ] Each app compiled once per release; promotion re-uses the same archive and proves it (Mach-O UUID match, `codesign` verify, internal backend host absent); App Store submits the same `N.1` upload
+- [ ] Each app compiled once per release; promotion re-uses the same archive and proves it (Mach-O UUID match, `codesign` verify, internal backend host absent); App Store submits the same `N.R.1` upload
 - [ ] Backend URLs come only from GitHub Environment variables — never committed
 - [ ] SonarCloud quality gate wired and passing; coverage reported
 - [ ] CodeQL and Dependabot maintained as their own separate files

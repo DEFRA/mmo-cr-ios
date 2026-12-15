@@ -5,13 +5,15 @@ set -euo pipefail
 source "$(dirname "$0")/lib/project-version.sh"
 
 fail() {
-  echo "::error file=${PBXPROJ}::$1" >&2
+  echo "::error file=${VERSION_FILE}::$1" >&2
   exit 1
 }
 
-read -r VERSION BUILD <<< "$(read_project_version "$PBXPROJ")"
+[[ -f "$VERSION_FILE" ]] || fail "${VERSION_FILE} not found"
+read -r VERSION BUILD <<< "$(read_project_version "$VERSION_FILE")"
 [[ -n "${VERSION:-}" && -n "${BUILD:-}" ]] || fail "Could not read MARKETING_VERSION / CURRENT_PROJECT_VERSION"
-[[ "$BUILD" =~ ^[0-9]+$ ]] || fail "CURRENT_PROJECT_VERSION '${BUILD}' must be a whole number"
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "MARKETING_VERSION '${VERSION}' must look like 1.2.3"
+[[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || fail "CURRENT_PROJECT_VERSION '${BUILD}' must be a whole number from 1"
 TAG="v${VERSION}-BUILD_${BUILD}"
 
 set +e
@@ -26,8 +28,13 @@ esac
 
 # Compare with the latest target branch so a PR that is behind can't reuse a number already merged.
 BASE_FILE="$(mktemp)"
-git show "origin/${GITHUB_BASE_REF:?}:${PBXPROJ}" > "$BASE_FILE"
-read -r BASE_VERSION BASE_BUILD <<< "$(read_project_version "$BASE_FILE")"
+if git show "origin/${GITHUB_BASE_REF:?}:${VERSION_FILE}" > "$BASE_FILE" 2>/dev/null; then
+  read -r BASE_VERSION BASE_BUILD <<< "$(read_project_version "$BASE_FILE")"
+else
+  # The target branch predates version.properties (ADR-0031): its version is still in project.pbxproj.
+  git show "origin/${GITHUB_BASE_REF}:${LEGACY_PBXPROJ}" > "$BASE_FILE"
+  read -r BASE_VERSION BASE_BUILD <<< "$(read_legacy_pbxproj_version "$BASE_FILE")"
+fi
 rm -f "$BASE_FILE"
 
 LOWEST="$(printf '%s\n%s\n' "$VERSION" "$BASE_VERSION" | sort -V | head -n1)"

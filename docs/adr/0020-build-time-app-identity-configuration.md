@@ -108,6 +108,9 @@ needs them explicitly); `Appfile` drops its hard-coded identifier.
 
 ## Amendments
 
+- **2026-12 — [ADR-0031](0031-version-properties-and-config-revisions.md) (amends §1).** §1's version move was never
+  carried out: the literals stayed on the app target in `project.pbxproj`. They now live only in the root
+  `version.properties` (xcconfig syntax), which `Config/Base.xcconfig` includes; the target sets neither key.
 - **2026-10 — identity by build-setting overrides (supersedes §1, amends §4).** There are no per-app `.xcconfig`
   files, configurations or schemes. Fastlane's `compile` lane archives the shared `record-catch` scheme (`Release`)
   and passes `PRODUCT_BUNDLE_IDENTIFIER` and, where set, `INFOPLIST_KEY_CFBundleDisplayName` as command-line build

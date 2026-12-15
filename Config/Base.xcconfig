@@ -1,2 +1,4 @@
 // Shared app target settings (ADR-0020). Local values are optional and never committed.
+// The app version (MARKETING_VERSION, CURRENT_PROJECT_VERSION) comes only from version.properties (ADR-0031).
+#include "../version.properties"
 #include? "Local.xcconfig"

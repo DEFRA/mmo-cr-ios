@@ -27,7 +27,7 @@ mmo-cr-ios/
 │       ├── Logging/                       # OSLog wrappers, debug log level, diagnostics export
 │       └── Extensions/
 ├── Config/                                # ADR-0020: identity xcconfigs + the config schema, no stage values
-│   ├── Base.xcconfig                      # shared; #include? "Local.xcconfig"
+│   ├── Base.xcconfig                      # shared; #include "../version.properties", #include? "Local.xcconfig"
 │   ├── Dev.xcconfig / Test.xcconfig / Prod.xcconfig   # identity only, when the three apps land
 │   ├── Local.xcconfig                     # yours, git-ignored, optional local values
 │   └── app-config.schema.json             # the only maintained config file (MMOCRAppConfig keys)
@@ -35,6 +35,7 @@ mmo-cr-ios/
 ├── Tests/                                 # unit tests mirror source tree
 ├── UITests/                               # XCUITest + accessibility tests
 ├── fastlane/                              # Fastfile, Appfile, Matchfile
+├── version.properties                     # the app version, only here (ADR-0031)
 ├── ci_scripts/                            # Xcode Cloud hooks (ci_post_clone.sh)
 ├── .github/workflows/                     # GitHub Actions
 ├── docs/

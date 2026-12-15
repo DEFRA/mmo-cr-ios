@@ -53,7 +53,7 @@ Compile the app ONCE with its bundle identity and keep the signed archive. No st
 [bundle exec] fastlane ios upload_internal
 ```
 
-Package the compiled archive with this Environment's stage config as build N and upload it to TestFlight.
+Package the compiled archive with this Environment's stage config as build N.R.0 and upload it to TestFlight.
 
 ### ios promote_external
 
@@ -61,7 +61,7 @@ Package the compiled archive with this Environment's stage config as build N and
 [bundle exec] fastlane ios promote_external
 ```
 
-Re-package the kept archive with this Environment's stage config as build N.1 and send it to external TestFlight. No recompile.
+Re-package the kept archive with this Environment's stage config as build N.R.1 and send it to external TestFlight. No recompile.
 
 ### ios submit_app_store
 
@@ -69,7 +69,7 @@ Re-package the kept archive with this Environment's stage config as build N.1 an
 [bundle exec] fastlane ios submit_app_store
 ```
 
-Submit the external build N.1 (the upload sanity testers used) for App Review. No packaging or signing.
+Submit this run's external build N.R.1 (the upload sanity testers used) for App Review. No packaging or signing.
 
 ----
 

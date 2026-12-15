@@ -22,7 +22,10 @@ end
 
 require_relative "cr_release/settings"
 require_relative "cr_release/app_config"
+require_relative "cr_release/version"
 require_relative "cr_release/release_tag"
+require_relative "cr_release/report"
+require_relative "cr_release/app_store"
 require_relative "cr_release/plist"
 require_relative "cr_release/archive"
 require_relative "cr_release/signing"

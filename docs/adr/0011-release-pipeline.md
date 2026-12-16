@@ -154,6 +154,13 @@ certificate and key into an empty store, adding the Test and Prod profiles, and 
     exists or its build is not higher than the target branch's. The tag job on `main` remains the final guard.
   - **POC exception:** tags may be published from non-`main` branches via manual *iOS CI*. After the POC,
     tagging and releasing are restricted to `main`.
+  - **Amended 2026-12 — merge queue (parity with Android):** in the merge queue *iOS CI* detects Dependabot PRs
+    from the queue branch name and re-runs the bump check against `merge_group.base_sha`, so two PRs bumped from
+    the same `main` cannot share a build number. The bump check reads only `version.properties`. A final
+    `main-idle` job waits up to 45 minutes for any other *iOS CI* run on `main` to finish, so a merge never
+    rejects that run's tag push or cancels a pending `main` run. It only blocks merges once "Main idle check"
+    is a required status check in the `main` ruleset. Because `build-test` (up to 60 min on Xcode 27) and
+    `main-idle` (up to 50 min) run in sequence, the queue's check timeout must be at least 120 minutes.
 
 ## Post-POC hardening (required before real Test/Prod releases)
 

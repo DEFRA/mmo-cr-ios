@@ -59,4 +59,27 @@ nonisolated enum CatchRecordStatusResolver {
             return .unsent
         }
     }
+
+    /// Resolves the **UI-managed** display status for a record known only from the backend's own
+    /// listing/retrieve/history responses (`DisplayCatchRecordStatus`) — i.e. a record with no
+    /// on-device queue state to resolve against, because it was never created, drafted or queued
+    /// from *this* device (see ADR-0015 "real server records" amendment). Unlike
+    /// `status(queueState:backendStatus:submissionCount:)` above, there is no local
+    /// Complete/Pending signal to apply here — a server-origin row can only ever be Draft,
+    /// Submitted or Amended (AC2/AC5/AC8), never Complete/Pending (AC3 is mobile-only, on-device
+    /// by definition).
+    ///
+    /// `.complete` folds to `.submitted`, mirroring the identical "Known backend status gap" this
+    /// resolver already applies to `PersistedCatchRecordStatus.complete` above — the backend's own
+    /// `displayStatus` enum carries the same legacy third value.
+    static func status(backendDisplayStatus: DisplayCatchRecordStatus) -> SubmissionStatus {
+        switch backendDisplayStatus {
+        case .draft:
+            return .unsent
+        case .submitted, .complete:
+            return .submitted
+        case .amended:
+            return .amended
+        }
+    }
 }

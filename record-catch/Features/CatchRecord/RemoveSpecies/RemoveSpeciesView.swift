@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// "Remove a species caught with <gear>?" — tick one or more previously-recorded species and
-/// either delete them or cancel.
+/// remove them.
 ///
 /// Reached from "Remove species" on `RecordSpeciesWeightsView`, shown only once this gear's catch
-/// has at least one species saved to the draft. "Delete" validates a selection was made, then asks
-/// for destructive confirmation (mirrors `DraftActionView`'s delete-draft confirmation) before
-/// removing the ticked species from this gear's `GearCatch` entry. When that empties the gear's
-/// species list, the journey continues on the Add-species screen instead of the now-empty weights
-/// screen; otherwise it returns to the weights screen. "Cancel" goes back with no changes.
+/// has at least one species saved to the draft. A single "Save and continue" button (mirrors
+/// `RemoveGearView`'s "Continue" — see the supplied reference design) validates a selection was
+/// made, then asks for destructive confirmation (mirrors `DraftActionView`'s delete-draft
+/// confirmation) before removing the ticked species from this gear's `GearCatch` entry. When that
+/// empties the gear's species list, the journey continues on the Add-species screen instead of the
+/// now-empty weights screen; otherwise it returns to the weights screen. There is no separate
+/// "Cancel" — the navigation bar's back button returns with no changes, same as `RemoveGearView`.
 struct RemoveSpeciesView: View {
 
     @Environment(AppLanguageStore.self) private var languageStore
@@ -95,15 +97,14 @@ struct RemoveSpeciesView: View {
                 errorAccessibilityIdentifier: "\(identifierPrefix).error"
             )
 
-            SecondaryButton(title: languageStore.localized("catchRecord.species.remove.delete")) {
+            // Single primary button, mirroring `RemoveGearView`'s "Continue" — matches the
+            // supplied reference design (no separate "Cancel"; the system back button on the
+            // navigation bar already returns to the weights screen with no changes, same as
+            // `RemoveGearView`).
+            PrimaryButton(title: languageStore.localized("catchRecord.saveContinue")) {
                 viewModel.delete()
             }
-            .accessibilityIdentifier("\(identifierPrefix).delete")
-
-            LinkButton(title: languageStore.localized("catchRecord.species.remove.cancel")) {
-                viewModel.cancel()
-            }
-            .accessibilityIdentifier("\(identifierPrefix).cancel")
+            .accessibilityIdentifier("\(identifierPrefix).saveContinue")
         }
     }
 

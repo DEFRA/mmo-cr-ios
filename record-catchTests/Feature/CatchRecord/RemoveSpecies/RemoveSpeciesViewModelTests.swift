@@ -178,16 +178,4 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
 
         XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [herring.id])
     }
-
-    // MARK: - Cancel
-
-    func test_cancel_popsRouter_withoutMutatingDraft() {
-        let (sut, router, draft) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
-        router.push(.removeSpecies(gear: .seineNets, vessel: vessel, referenceNumber: referenceNumber))
-
-        sut.cancel()
-
-        XCTAssertTrue(router.path.isEmpty)
-        XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [cod.id])
-    }
 }

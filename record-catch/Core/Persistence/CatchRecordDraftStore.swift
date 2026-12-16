@@ -31,18 +31,33 @@ nonisolated struct UnsentDraftSummary: Identifiable, Hashable, Sendable {
     /// How many times this record has been successfully submitted (AC5). `nil` for a row that
     /// predates this field; `displayStatus` falls back to `isSubmitted ? 1 : 0` in that case.
     let submissionCount: Int?
+    /// The Catch Recording Service's own id for this record (`CatchRecordEntity.serverID`), once
+    /// known. Used only to de-duplicate this local row against the same record returned by
+    /// `CatchRecordServicing.listCatchRecords` once it also exists on the backend (see
+    /// `RecordsMerging.merge(draftRows:serverRows:)`, ADR-0015 "real server records" amendment) —
+    /// a local row always wins over its own server-side echo, since only the local row carries
+    /// live queue state. `nil` until the first successful `createDraft`/`startEdit` call.
+    let serverID: String?
 
-    /// The three ADR-0028 queue fields grouped into one value, keeping `UnsentDraftSummary.init`
+    /// The ADR-0028 queue fields grouped into one value, keeping `UnsentDraftSummary.init`
     /// within the project's max-parameter-count limit (SonarCloud `swift:S107`) rather than passing
-    /// `queueStateRaw`/`backendStatusRaw`/`submissionCount` as three separate parameters.
+    /// `queueStateRaw`/`backendStatusRaw`/`submissionCount`/`serverID` as separate parameters.
     nonisolated struct QueueSnapshot: Hashable, Sendable {
         let queueStateRaw: Int?
         let backendStatusRaw: String?
         let submissionCount: Int?
+        let serverID: String?
 
         /// The safe default for any row that predates the submission queue — `displayStatus` falls
         /// back to `isSubmitted` in that case.
-        static let none = QueueSnapshot(queueStateRaw: nil, backendStatusRaw: nil, submissionCount: nil)
+        static let none = QueueSnapshot(queueStateRaw: nil, backendStatusRaw: nil, submissionCount: nil, serverID: nil)
+
+        init(queueStateRaw: Int? = nil, backendStatusRaw: String? = nil, submissionCount: Int? = nil, serverID: String? = nil) {
+            self.queueStateRaw = queueStateRaw
+            self.backendStatusRaw = backendStatusRaw
+            self.submissionCount = submissionCount
+            self.serverID = serverID
+        }
     }
 
     init(
@@ -63,6 +78,7 @@ nonisolated struct UnsentDraftSummary: Identifiable, Hashable, Sendable {
         self.queueState = queueSnapshot.queueStateRaw.flatMap(CatchRecordQueueState.init(rawValue:)) ?? .none
         self.backendStatusRaw = queueSnapshot.backendStatusRaw
         self.submissionCount = queueSnapshot.submissionCount
+        self.serverID = queueSnapshot.serverID
     }
 
     var id: UUID { localID }
@@ -365,7 +381,8 @@ final class SwiftDataCatchRecordDraftStore: CatchRecordDraftStoring {
             queueSnapshot: UnsentDraftSummary.QueueSnapshot(
                 queueStateRaw: entity.queueStateRaw,
                 backendStatusRaw: entity.backendStatusRaw,
-                submissionCount: entity.submissionCount
+                submissionCount: entity.submissionCount,
+                serverID: entity.serverID
             )
         )
     }
@@ -533,7 +550,8 @@ final class InMemoryCatchRecordDraftStore: CatchRecordDraftStoring {
             queueSnapshot: UnsentDraftSummary.QueueSnapshot(
                 queueStateRaw: entry.value.queueState.rawValue,
                 backendStatusRaw: entry.value.backendStatusRaw,
-                submissionCount: entry.value.submissionCount
+                submissionCount: entry.value.submissionCount,
+                serverID: entry.value.serverID
             )
         )
     }

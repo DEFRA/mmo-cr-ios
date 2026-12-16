@@ -647,3 +647,24 @@ extension EnvironmentValues {
         set { self[CatchRecordSubmissionQueueKey.self] = newValue }
     }
 }
+
+private struct CatchRecordListingServiceKey: EnvironmentKey {
+    /// `nil` by default, mirroring `CatchRecordSubmissionQueueKey` above — `CatchRecordHostView`
+    /// falls back to `StubServerRecordsProvider` (no real backend call) when no real connector has
+    /// been injected (e.g. an unconfigured preview), rather than requiring every call site to
+    /// supply one.
+    static let defaultValue: (any CatchRecordServicing)? = nil
+}
+
+extension EnvironmentValues {
+    /// The app-wide Catch Recording Service connector (ADR-0025), seeded from
+    /// `CatchRecordServicesFactory.make` in `RecordCatchApp` — shared with
+    /// `CatchRecordSubmissionCoordinator` so Home's `RemoteServerRecordsProvider` (ADR-0015 "real
+    /// server records" amendment) reads from the exact same signed-in session/configuration every
+    /// other authenticated Catch Recording Service call in the app uses, never a second,
+    /// independently-configured connector.
+    var catchRecordListingService: (any CatchRecordServicing)? {
+        get { self[CatchRecordListingServiceKey.self] }
+        set { self[CatchRecordListingServiceKey.self] = newValue }
+    }
+}

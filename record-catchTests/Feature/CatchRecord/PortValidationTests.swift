@@ -29,6 +29,29 @@ final class AddPortValidationTests: XCTestCase {
             AddPortValidation.message(query: "Hastings", selectedPort: PortOption(name: "Hastings"))
         )
     }
+
+    // MARK: - Phase-aware blank-field copy (departure vs return)
+
+    func test_message_whenQueryBlank_defaultsToDepartureKey() {
+        XCTAssertEqual(
+            AddPortValidation.message(query: "", selectedPort: nil, returnPhase: nil),
+            ValidationMessage("catchRecord.addPort.validation.enter")
+        )
+    }
+
+    func test_message_whenQueryBlank_departurePhase_usesDepartureKey() {
+        XCTAssertEqual(
+            AddPortValidation.message(query: "", selectedPort: nil, returnPhase: .departure),
+            ValidationMessage("catchRecord.addPort.validation.enter")
+        )
+    }
+
+    func test_message_whenQueryBlank_returnPhase_usesReturnKey() {
+        XCTAssertEqual(
+            AddPortValidation.message(query: "", selectedPort: nil, returnPhase: .return),
+            ValidationMessage("catchRecord.addPort.return.validation.enter")
+        )
+    }
 }
 
 final class SelectPortValidationTests: XCTestCase {

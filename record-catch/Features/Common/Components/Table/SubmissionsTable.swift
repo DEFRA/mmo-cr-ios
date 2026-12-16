@@ -10,6 +10,12 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
     /// ADR-0014/0015). `nil` for server-sourced rows and for rows built before persistence existed
     /// (e.g. hand-built preview/test rows), which stay content-equal to one another as before.
     let localID: UUID?
+    /// The Catch Recording Service's own id for this row, set only for a row sourced from
+    /// `CatchRecordServicing.listCatchRecords` (see `RecordsMerging.row(for: CatchRecordListingItemDTO)`,
+    /// ADR-0015 "real server records" amendment). Used only to de-duplicate a server row against a
+    /// local row for the same record (`RecordsMerging.merge(draftRows:serverRows:)`) — never
+    /// rendered, and (like `localID`/`sortDate`) deliberately excluded from equality/hashing below.
+    let serverID: String?
     /// Used only for ordering the merged Home list newest-first (see `MergingRecordsRepository`);
     /// never rendered and deliberately excluded from equality/hashing below.
     let sortDate: Date
@@ -20,6 +26,7 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
         status: SubmissionStatus,
         createdBy: String,
         localID: UUID? = nil,
+        serverID: String? = nil,
         sortDate: Date = .distantPast
     ) {
         self.dateText = dateText
@@ -27,6 +34,7 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
         self.status = status
         self.createdBy = createdBy
         self.localID = localID
+        self.serverID = serverID
         self.sortDate = sortDate
     }
 

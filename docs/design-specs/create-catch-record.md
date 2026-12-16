@@ -302,13 +302,19 @@ Updated 2026-11-27 to match three supplied screenshots ("Port departure.png", "P
 "Port selection 16.png"): no hint paragraph under the question, and the secondary button reads
 "Add port" rather than "Add another port".
 
-1. **No favourite ports saved** (`AddPortView`): caption "New catch record", display-only reference
-   number header (`.referenceNumber`), H1 "Enter the port or closest port you set off from"
-   (`.heading`), type-to-search field (`SearchDropdownField`, "Type to search (minimum 2
-   characters)"), `PrimaryButton` "Save and continue" (`.saveContinue`). Saving adds the port to
-   favourites and continues straight to "Select the port you set off from" (see below) — there is
-   **no** "Was `<port>` your departure and return port?" confirmation step (see "Removed screen"
-   below).
+1. **No favourite ports saved, or "Add port" from a Select-port screen** (`AddPortView`): caption
+   "New catch record", display-only reference number header (`.referenceNumber`), H1 that reflects
+   which port is being added — "Enter the port or closest port you set off from"
+   (`.heading`, `returnPhase == nil`/`.departure`) or "Enter the port or closest port you returned
+   to" (`.return.heading`, `returnPhase == .return`) — type-to-search field (`SearchDropdownField`,
+   "Type to search (minimum 2 characters)"), `PrimaryButton` "Save and continue" (`.saveContinue`).
+   The blank-field inline validation message matches the same phase
+   (`.validation.enter`/`.return.validation.enter`). First-time entry (`returnPhase == nil`, no
+   favourites yet) saves the port to favourites and continues straight to "Select the port you set
+   off from" (see below) — there is **no** "Was `<port>` your departure and return port?"
+   confirmation step (see "Removed screen" below). Reached via "Add port" from an existing
+   Select-port screen (`returnPhase` set), it returns to that same screen on save, now correctly
+   worded for the leg it was reached from rather than always showing the departure wording.
 2. **Favourite ports saved** (`SelectPortView`, reused for both legs via `SelectPortPhase`):
    caption, reference number header, H1 "Select the port you set off from"
    (`.selectPort.departure.heading`) or "Select the port you returned to"

@@ -18,6 +18,12 @@ struct CatchRecordHostView: View {
     /// an explicit parameter — mirrors how `draftStore`/`modelContext` are already threaded
     /// through this view's `destination(for:)`.
     @Environment(\.catchRecordSubmissionQueue) private var injectedSubmissionQueue
+    /// The app-wide Catch Recording Service connector, injected by `RecordCatchApp` via
+    /// `.environment(\.catchRecordListingService, ...)` (see ADR-0015 "real server records"
+    /// amendment, ADR-0025). Used to build the real `RemoteServerRecordsProvider` for `HomeView`'s
+    /// records source, unless a `recordsProvider` override is injected directly (UI tests/
+    /// previews).
+    @Environment(\.catchRecordListingService) private var injectedListingService
 
     @State private var router: CatchRecordRouter
     /// Injectable override for the journey-scoped favourite ports store (see ADR-0023: favourites
@@ -63,9 +69,9 @@ struct CatchRecordHostView: View {
     /// environment (i.e. not yet at `init`).
     private let injectedDraftStore: CatchRecordDraftStoring?
     /// Injectable override for `HomeView`'s records source. Defaults to `nil`, in which case the
-    /// production `MergingRecordsRepository(draftStore:)` is used (local Unsent drafts merged with
-    /// stubbed server records — see ADR-0015). UI tests use this to seed a deterministic row count
-    /// (e.g. `-uiTestHomePaged`'s 6 rows) without depending on `draftStore` state.
+    /// production `recordsProvider` computed property is used (local Unsent drafts merged with
+    /// real backend records — see ADR-0015). UI tests use this to seed a deterministic row count
+    /// (e.g. `-uiTestHomePaged`'s 6 rows) without depending on `draftStore`/network state.
     private let injectedRecordsProvider: RecordsProviding?
     /// Explicit override for the submission queue, taking priority over the environment-injected
     /// app-wide coordinator. `nil` in production (the environment coordinator is used). UI tests
@@ -76,6 +82,19 @@ struct CatchRecordHostView: View {
 
     private var draftStore: CatchRecordDraftStoring {
         injectedDraftStore ?? SwiftDataCatchRecordDraftStore(modelContext: modelContext)
+    }
+
+    /// The records source for `HomeView` — the injected override (UI tests/previews — see
+    /// `injectedRecordsProvider`'s own doc comment), or the production `MergingRecordsRepository`:
+    /// local drafts merged with real backend records via `RemoteServerRecordsProvider` once the
+    /// app-wide Catch Recording Service connector has been injected, falling back to
+    /// `StubServerRecordsProvider` only if it hasn't (e.g. an unconfigured preview) — see ADR-0015
+    /// "real server records" amendment.
+    private var recordsProvider: RecordsProviding {
+        if let injectedRecordsProvider { return injectedRecordsProvider }
+        let serverRecords: ServerRecordsProviding = injectedListingService.map(RemoteServerRecordsProvider.init(service:))
+            ?? StubServerRecordsProvider()
+        return MergingRecordsRepository(draftStore: draftStore, serverRecords: serverRecords)
     }
 
     /// The submission queue for this journey — the injected app-wide coordinator (production), or
@@ -191,7 +210,7 @@ struct CatchRecordHostView: View {
 
     var body: some View {
         NavigationStack(path: Binding(get: { router.path }, set: { router.setPath($0) })) {
-            HomeView(recordsProvider: injectedRecordsProvider ?? MergingRecordsRepository(draftStore: draftStore))
+            HomeView(recordsProvider: recordsProvider)
                 .navigationDestination(for: CatchRecordRoute.self) { route in
                     // Single DRY call site (see ADR-0006 §3): hides the root tab bar for every
                     // pushed journey screen, current and future, without touching each of the

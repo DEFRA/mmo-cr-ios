@@ -119,4 +119,196 @@ final class RecordsRepositoryTests: XCTestCase {
         XCTAssertEqual(row.vesselName, "ACHILLES")
         XCTAssertEqual(row.dateText, "27 Jul 2026")
     }
+
+    // MARK: - Server-origin row (ADR-0015 "real server records" amendment) — AC2/AC5
+
+    private func makeListingItem(
+        id: String = "server-1",
+        status: PersistedCatchRecordStatus = .submitted,
+        displayStatus: DisplayCatchRecordStatus = .submitted,
+        vesselName: String? = "ACHILLES",
+        dateEnded: String? = "2026-07-27",
+        updatedAt: Date = Date()
+    ) -> CatchRecordListingItemDTO {
+        CatchRecordListingItemDTO(
+            id: id,
+            catchRecordReference: "CR-1",
+            status: status,
+            displayStatus: displayStatus,
+            version: 1,
+            vessel: CatchRecordListingVesselDTO(nameSnapshot: vesselName, rssSnapshot: nil),
+            trip: CatchRecordListingTripDTO(dateStarted: "2026-07-20", dateEnded: dateEnded),
+            createdAt: updatedAt,
+            updatedAt: updatedAt,
+            submittedAt: updatedAt,
+            completedAt: nil,
+            progress: CatchRecordListingProgressDTO(allGearsComplete: true)
+        )
+    }
+
+    // AC2: a record that exists only on the backend (never created/queued from this device) must
+    // still surface as Submitted on Home, not vanish just because no local SwiftData row exists.
+    func test_row_forListingItem_submitted_rendersSubmittedStatus_withNoLocalID() {
+        let item = makeListingItem(displayStatus: .submitted)
+
+        let row = RecordsMerging.row(for: item)
+
+        XCTAssertEqual(row.status, .submitted)
+        XCTAssertEqual(row.vesselName, "ACHILLES")
+        XCTAssertEqual(row.dateText, "27 Jul 2026")
+        XCTAssertEqual(row.createdBy, RecordsMerging.localCreatedByPlaceholder)
+        XCTAssertEqual(row.serverID, "server-1")
+        XCTAssertNil(row.localID)
+    }
+
+    // AC5: the backend's own computed `displayStatus` already reflects Amended — trust it
+    // directly, since a server-origin row has no local `submissionCount` to re-derive it from.
+    func test_row_forListingItem_amended_rendersAmendedStatus() {
+        let item = makeListingItem(displayStatus: .amended)
+
+        let row = RecordsMerging.row(for: item)
+
+        XCTAssertEqual(row.status, .amended)
+    }
+
+    func test_row_forListingItem_withMissingVesselAndDate_rendersPlaceholders() {
+        let item = makeListingItem(vesselName: nil, dateEnded: nil)
+
+        let row = RecordsMerging.row(for: item)
+
+        XCTAssertEqual(row.vesselName, RecordsMerging.placeholder)
+        XCTAssertEqual(row.dateText, RecordsMerging.placeholder)
+    }
+
+    // "No duplicate IDs shown": a record submitted from *this* device is both a local row (with
+    // live queue state) and, once accepted, an entry in the backend's own listing — the server
+    // row must be dropped, not rendered twice.
+    func test_merge_dropsServerRow_whenALocalRowAlreadyReportsTheSameServerID() {
+        let localRow = record_catch.SubmissionRow(dateText: "27 Jul 2026", vesselName: "ACHILLES", status: .submitted, createdBy: "You", serverID: "server-1")
+        let serverRow = record_catch.SubmissionRow(dateText: "27 Jul 2026", vesselName: "ACHILLES", status: .submitted, createdBy: "You", serverID: "server-1")
+
+        let merged = RecordsMerging.merge(draftRows: [localRow], serverRows: [serverRow])
+
+        XCTAssertEqual(merged.count, 1)
+    }
+
+    // A server-only record (no local counterpart) must still appear.
+    func test_merge_keepsServerRow_whenNoLocalRowSharesItsServerID() {
+        let serverRow = record_catch.SubmissionRow(dateText: "27 Jul 2026", vesselName: "ACHILLES", status: .submitted, createdBy: "You", serverID: "server-1")
+
+        let merged = RecordsMerging.merge(draftRows: [], serverRows: [serverRow])
+
+        XCTAssertEqual(merged.count, 1)
+    }
+
+    // MARK: - RemoteServerRecordsProvider
+
+    func test_remoteServerRecordsProvider_mapsEveryListingItemToARow() async throws {
+        let response = CatchRecordListResponseDTO(items: [makeListingItem(id: "server-1"), makeListingItem(id: "server-2")], limit: 100, count: 2)
+        let service = StubCatchRecordService(listResponse: response)
+        let provider = RemoteServerRecordsProvider(service: service)
+
+        let rows = try await provider.serverRecords()
+
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.compactMap(\.serverID)), ["server-1", "server-2"])
+    }
+
+    // `listCatchRecords` must be called unfiltered (every status), per "fetch all" — a `DRAFT`
+    // the backend holds but this device has no local copy of must still surface, never be hidden
+    // by an over-eager `status` filter.
+    func test_remoteServerRecordsProvider_requestsEveryStatus_withNoFilter() async throws {
+        var capturedStatus: PersistedCatchRecordStatus??
+        let service = CapturingCatchRecordService { _, status in
+            capturedStatus = status
+            return CatchRecordListResponseDTO(items: [], limit: 100, count: 0)
+        }
+        let provider = RemoteServerRecordsProvider(service: service)
+
+        _ = try await provider.serverRecords()
+
+        XCTAssertEqual(capturedStatus, .some(.none))
+    }
+
+    // Offline-first: a failed backend listing must never prevent local drafts from showing — the
+    // repository already swallows this via `try?`, so the provider itself is free to simply
+    // propagate `APIError` and let the repository degrade it to an empty contribution.
+    func test_remoteServerRecordsProvider_propagatesFailure_forTheRepositoryToSwallow() async {
+        let service = StubCatchRecordService(error: .response(status: 503, details: nil))
+        let provider = RemoteServerRecordsProvider(service: service)
+
+        await XCTAssertThrowsErrorAsync(try await provider.serverRecords())
+    }
+
+    // End-to-end: a record only known to the backend (e.g. a reinstalled app, or a different
+    // device) still appears on Home via the real provider, merged with local drafts.
+    func test_records_mergesRealServerRecords_withLocalDrafts() async throws {
+        let draftStore = InMemoryCatchRecordDraftStore()
+        let draft = CatchRecordDraft()
+        draft.vessel = "MARY ROSE"
+        try await draftStore.save(draft)
+
+        let response = CatchRecordListResponseDTO(items: [makeListingItem(id: "server-1", displayStatus: .amended)], limit: 100, count: 1)
+        let repository = MergingRecordsRepository(
+            draftStore: draftStore,
+            serverRecords: RemoteServerRecordsProvider(service: StubCatchRecordService(listResponse: response))
+        )
+
+        let rows = try await repository.records()
+
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.contains { $0.status == .unsent && $0.vesselName == "MARY ROSE" })
+        XCTAssertTrue(rows.contains { $0.status == .amended && $0.serverID == "server-1" })
+    }
+}
+
+/// Minimal `CatchRecordServicing` test double that captures `listCatchRecords`'s arguments —
+/// `StubCatchRecordService` only configures its *response*, not an assertion hook on the request
+/// itself, so this lives alongside it purely for `test_remoteServerRecordsProvider_requestsEveryStatus_withNoFilter`.
+nonisolated struct CapturingCatchRecordService: CatchRecordServicing {
+    let onListCatchRecords: @Sendable (Int?, PersistedCatchRecordStatus?) -> CatchRecordListResponseDTO
+
+    func listCatchRecords(limit: Int?, status: PersistedCatchRecordStatus?) async throws -> CatchRecordListResponseDTO {
+        onListCatchRecords(limit, status)
+    }
+
+    func createDraft(vesselId: String, catchRecordReference: String?, idempotencyKey: String?) async throws -> StandardSaveResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func retrieveCatchRecord(catchRecordId: String) async throws -> RetrieveCatchRecordResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func replaceCatchRecord(catchRecordId: String, expectedVersion: Int, payload: CompleteReplacementPayload) async throws -> StandardSaveResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func saveSection(catchRecordId: String, expectedVersion: Int, section: SectionPatchPayload) async throws -> StandardSaveResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func abandonDraft(catchRecordId: String, expectedVersion: Int) async throws {
+        fatalError("not used by this test")
+    }
+
+    func history(catchRecordId: String, limit: Int?) async throws -> CatchRecordHistoryResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func submit(catchRecordId: String, expectedVersion: Int, idempotencyKey: String?) async throws -> SubmissionResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func listSubmissions(catchRecordId: String) async throws -> SubmissionsListResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func startEdit(catchRecordId: String, expectedVersion: Int, idempotencyKey: String?) async throws -> StandardSaveResponseDTO {
+        fatalError("not used by this test")
+    }
+
+    func downloadSubmissionArtifact(catchRecordId: String, submissionNumber: Int, type: CatchRecordArtifactType) async throws -> SubmissionArtifactDownload {
+        fatalError("not used by this test")
+    }
 }

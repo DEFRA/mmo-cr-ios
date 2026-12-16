@@ -129,3 +129,54 @@ date, rather than disappearing or reverting to the "—" placeholder.
 - `docs/design-specs/home.md` (visual states, accessibility annotations, copy table).
 - GOV.UK Design System, *Notification banner* (error/status presentation pattern) —
   https://design-system.service.gov.uk/components/notification-banner/
+
+## Amendment (2026-12) — real server records close the "still stubbed" gap
+
+Closes the gap flagged in decision #5/"Scope" above. `RemoteServerRecordsProvider`
+(`Features/Common/Data/RecordsRepository.swift`) is now the production `ServerRecordsProviding`,
+backed by `CatchRecordServicing.listCatchRecords` (ADR-0025). `CatchRecordHostView` wires it using
+the app-wide Catch Recording Service connector shared via the new `\.catchRecordListingService`
+environment key (seeded from `CatchRecordServicesFactory.make` in `RecordCatchApp`, the same
+connector instance `CatchRecordSubmissionCoordinator` uses) — never a second, independently
+configured connector. `StubServerRecordsProvider` remains the default for previews and `-uiTest*`
+launches, which must never depend on live network access.
+
+**Why this mattered (AC2/AC5 correctness gap).** Before this amendment, Home only ever showed a
+backend-held Submitted/Amended record if it also happened to exist as a local SwiftData row on
+*this* device. A record submitted from another device, or surviving a reinstall of the app, was
+invisible — silently failing AC2 ("the record is displayed... as Submitted") and AC5 ("...as
+Amended") for anything other than "this exact device's own local database".
+
+**Fetch scope.** `listCatchRecords(limit: 100, status: nil)` — no `status` filter ("fetch all" per
+the agreed approach), since Submitted *and* Amended records must both be visible, and a `DRAFT`
+the backend holds but this device never created locally should still surface rather than vanish.
+`100` is the Catch Recording Service's own documented maximum `limit` (`docs/api/catch-recording-
+service-openapi.yaml`'s `ListLimit` parameter) — there is no cursor/offset parameter in the current
+API contract, so a user with more than 100 records would not see the remainder on Home. This is a
+known, flagged limitation (not silently truncated without record), tracked as a follow-up pending
+either a higher negotiated limit or real server-side pagination.
+
+**Status source of truth per row origin.** A local row (`RecordsMerging.row(for: UnsentDraftSummary)`)
+keeps resolving via `CatchRecordStatusResolver.status(queueState:backendStatus:submissionCount:)` —
+it alone has live on-device queue state (Complete/Pending, AC3/AC4). A server-origin row
+(`RecordsMerging.row(for: CatchRecordListingItemDTO)`) has no such state, so it instead trusts the
+backend's own pre-computed `displayStatus` field directly via the new
+`CatchRecordStatusResolver.status(backendDisplayStatus:)` overload — AC8's "the UI must determine
+the appropriate status using the backend status together with the applicable UI business rules" is
+satisfied by applying the correct rule for each row's origin, not by re-deriving Amended from a
+`submissionCount` a server-only row doesn't have on-device.
+
+**De-duplication ("no duplicate IDs shown").** A record submitted from this device is, once
+accepted, present in **both** sources: the local SwiftData row (retained — see decision #6 above)
+and now also `listCatchRecords`'s own response. `RecordsMerging.merge(draftRows:serverRows:)` drops
+any server row whose `id` matches a local row's `serverID` (`CatchRecordEntity.serverID`,
+newly exposed on `UnsentDraftSummary`/`SubmissionRow`) — the local row always wins, since only it
+carries live queue state.
+
+**Scope still deferred.** Tapping a Submitted/Amended row — whether local or server-origin —
+remains inert, exactly as decision #5 above already deferred to a future ADR.
+
+**Coverage:** `RecordsRepositoryTests` (row-building from `CatchRecordListingItemDTO`, dedup rules,
+`RemoteServerRecordsProvider` success/failure/filter-scope, and an end-to-end merged-list test with
+a server-only Amended record) and `CatchRecordStatusResolverTests` (the new
+`backendDisplayStatus:` overload, exhaustive over `DisplayCatchRecordStatus`).

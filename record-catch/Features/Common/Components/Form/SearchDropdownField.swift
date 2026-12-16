@@ -287,8 +287,11 @@ struct SearchDropdownField: View {
             return []
         }
 
+        // "Starts with" (anchored prefix), not "contains": a predictable, GOV.UK-recommended
+        // autocomplete match that only surfaces names actually beginning with the typed text
+        // (e.g. "ham" no longer matches "Brixham"/"Shoreham").
         return options.filter {
-            $0.localizedCaseInsensitiveContains(query)
+            $0.range(of: query, options: [.caseInsensitive, .anchored]) != nil
         }
     }
 

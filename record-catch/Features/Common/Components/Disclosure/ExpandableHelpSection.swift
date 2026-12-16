@@ -42,8 +42,11 @@ struct ExpandableHelpSection<Content: View>: View {
                 isExpanded.toggle()
             } label: {
                 HStack(alignment: .center, spacing: AppSpacing.small) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
+                    // Bold, solid (filled) arrow — not a thin-line chevron — matching the Figma
+                    // design's filled-triangle disclosure indicator exactly (previously logged as
+                    // a deviation; see docs/design-specs/sign-in.md).
+                    Image(systemName: isExpanded ? "arrowtriangle.down.fill" : "arrowtriangle.right.fill")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(AppColors.linkText)
 
                     Text(title)

@@ -19,9 +19,17 @@ final class SearchDropdownFieldTests: XCTestCase {
     }
 
     func testFilteredOptionsReturnsAllMatches() {
+        let results = SearchDropdownField.filteredOptions(query: "Aber", minimumCharacters: 2, options: options)
+
+        XCTAssertEqual(results, ["Aberdeen"])
+    }
+
+    func testFilteredOptionsDoesNotMatchMidWord() {
+        // "Starts with" (anchored prefix), not "contains": "ham" must not match "Brixham"/
+        // "Shoreham" even though they contain it mid-word.
         let results = SearchDropdownField.filteredOptions(query: "ham", minimumCharacters: 2, options: options)
 
-        XCTAssertEqual(results, ["Brixham", "Shoreham"])
+        XCTAssertTrue(results.isEmpty)
     }
 
     func testHasValidSelectionReturnsFalseWhenSelectionIsNil() {
@@ -82,12 +90,12 @@ final class SearchDropdownFieldTests: XCTestCase {
         let field = SearchDropdownField(
             label: "Add port",
             options: options,
-            query: .constant("ham"),
+            query: .constant("Brix"),
             selectedOption: .constant(nil),
             errorMessage: "Select a port from the list"
         )
 
-        XCTAssertEqual(field.resultsAnnouncement(2), "2 results")
+        XCTAssertEqual(field.resultsAnnouncement(1), "1 results")
     }
 
     // MARK: - Error gating (WCAG 2.2 SC 3.3.1 — a blank required field is an input error)

@@ -35,6 +35,27 @@ final class SelectGearViewModelTests: XCTestCase {
         XCTAssertEqual(sut.favourites.map(\.name), ["Seine nets (not specified)"])
     }
 
+    /// Two different favourite gears, each with its own captured required measurement, must keep
+    /// their own distinct values after loading — the "What gear did you use?" checkbox subtitle
+    /// (`GearOption.checklistSubtitle(localize:)`) must never collide or drop one gear's saved
+    /// measurement in favour of the other's (see the "Gear selection (2 gears selection)" design).
+    func test_loadFavourites_withTwoGears_eachKeepsItsOwnRequiredMeasurement() async {
+        let dredge = GearOption(id: "DRB", name: "Dredge").withRequiredMeasurements([
+            GearMeasurement(id: "numberOfDredges", labelKey: "catchRecord.gear.measurement.numberOfDredges", value: 2)
+        ])
+        let sut = makeSUT(router: CatchRecordRouter(), favourites: [seineNetsFavourite, dredge])
+
+        await sut.loadFavourites()
+
+        let identityLocalize: (String) -> String = { $0 }
+        let seineSubtitle = sut.favourites.first { $0.id == GearOption.seineNets.id }?.checklistSubtitle(localize: identityLocalize)
+        let dredgeSubtitle = sut.favourites.first { $0.id == "DRB" }?.checklistSubtitle(localize: identityLocalize)
+
+        XCTAssertNotNil(seineSubtitle)
+        XCTAssertNotNil(dredgeSubtitle)
+        XCTAssertNotEqual(seineSubtitle, dredgeSubtitle)
+    }
+
     func test_submit_withNoSelection_setsError_andDoesNotRoute() {
         let router = CatchRecordRouter()
         let sut = makeSUT(router: router)

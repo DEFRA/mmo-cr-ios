@@ -134,6 +134,7 @@ struct RecordCatchApp: App {
                 .environment(\.connectivityMonitor, connectivityMonitor)
                 .environment(\.referenceDataSyncStatus, referenceDataSyncCoordinator)
                 .environment(\.catchRecordSubmissionQueue, catchRecordSubmissionCoordinator)
+                .environment(\.catchRecordListingService, catchRecordServices.catchRecords)
                 .environment(\.submissionReceiptDownloader, submissionReceiptDownloader)
                 // The design system (`AppColors`) mirrors the GOV.UK Design System, which is
                 // light-only: every colour (backgrounds, borders, text) is a fixed literal

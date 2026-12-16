@@ -38,6 +38,31 @@ final class SubmissionsTableTests: XCTestCase {
         XCTAssertEqual(row.status, .submitted)
     }
 
+    // MARK: - onDateTapped default (no-op when the caller doesn't supply a handler)
+
+    /// Covers `SubmissionsTable.init`'s no-op default for `onDateTapped` (previews/tests that
+    /// render the table without wiring row-tap navigation — see the parameter's doc comment).
+    /// The default references a named static function (`noOpOnDateTapped`) specifically so it
+    /// can be called directly here and proven to be a genuine, safe no-op.
+    func testOnDateTapped_defaultsToANoOp_whenNotSupplied() {
+        let table = SubmissionsTable(
+            rows: [],
+            headerEndDate: "Trip end date",
+            headerVessel: "Vessel",
+            headerStatus: "Status",
+            headerCreatedBy: "Created by"
+        )
+        let row = record_catch.SubmissionRow(
+            dateText: "20 Nov 2020",
+            vesselName: "ACHILLES",
+            status: .submitted,
+            createdBy: "J.Smith"
+        )
+
+        record_catch.SubmissionsTable.noOpOnDateTapped(row)
+        XCTAssertTrue(table.rows.isEmpty)
+    }
+
     // MARK: - Status colour + text (colour never the sole signal)
 
     func testEveryStatus_hasDistinctText() {

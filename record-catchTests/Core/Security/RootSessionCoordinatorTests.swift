@@ -604,4 +604,38 @@ final class RootSessionCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(sut.phase, .signIn)
     }
+
+    /// `.resetSession` scrubs the **real**, Keychain-backed session marker/re-entry secret/
+    /// verification timestamp before this launch's phase is computed (see the flag's own doc
+    /// comment in `LaunchArguments`) — the counterpart to `-uiTestResetLanguage` for
+    /// `UserDefaults`. None of the three stores touched here require biometric hardware
+    /// (`KeychainReentrySecretStore.provisionSecret()`/`clearSecret()` only gate the biometric
+    /// *read*, `verifyReentry`), so this exercises the real Keychain directly rather than fakes.
+    func test_make_resetsRealKeychainBackedSession_whenResetSessionFlagPresent() throws {
+        let sessionStore = KeychainLocalSessionStore()
+        let secretStore = KeychainReentrySecretStore()
+        let verificationStore = KeychainSessionVerificationStore()
+        defer {
+            try? sessionStore.endSession()
+            try? secretStore.clearSecret()
+            try? verificationStore.clear()
+        }
+
+        try sessionStore.beginSession()
+        try secretStore.provisionSecret()
+        try verificationStore.markVerified(.now)
+        XCTAssertTrue(sessionStore.hasLocalSession())
+        XCTAssertTrue(secretStore.secretExists())
+        XCTAssertNotNil(verificationStore.lastVerified())
+
+        let sut = RootSessionCoordinator.make(
+            launchArguments: LaunchArguments(raw: [LaunchArguments.Flag.resetSession.rawValue])
+        )
+
+        XCTAssertFalse(sessionStore.hasLocalSession())
+        XCTAssertFalse(secretStore.secretExists())
+        XCTAssertNil(verificationStore.lastVerified())
+        // No local session remains, so the real-store branch correctly resolves to `.signIn`.
+        XCTAssertEqual(sut.phase, .signIn)
+    }
 }

@@ -362,7 +362,7 @@
       }
     },
     "catchRecord.addPort.heading" : {
-      "comment" : "Add-port screen H1. No longer parameterised by vessel name (see docs/design-specs/create-catch-record.md).",
+      "comment" : "Add-port screen H1, departure variant (returnPhase == .departure or nil — first-time entry). No longer parameterised by vessel name (see docs/design-specs/create-catch-record.md).",
       "extractionState" : "manual",
       "localizations" : {
         "cy" : {
@@ -375,6 +375,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter the port or closest port you set off from"
+          }
+        }
+      }
+    },
+    "catchRecord.addPort.return.heading" : {
+      "comment" : "Add-port screen H1, return variant (returnPhase == .return — reached via \"Add port\" from the Select-the-port-you-returned-to screen).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "cy" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rhowch y porthladd neu'r porthladd agosaf y gwnaethoch ddychwelyd iddo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the port or closest port you returned to"
           }
         }
       }
@@ -452,7 +470,7 @@
       }
     },
     "catchRecord.addPort.validation.enter" : {
-      "comment" : "Add-port: search field left completely blank on Save and continue.",
+      "comment" : "Add-port, departure variant: search field left completely blank on Save and continue.",
       "extractionState" : "manual",
       "localizations" : {
         "cy" : {
@@ -465,6 +483,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter the port or closest port you set off from"
+          }
+        }
+      }
+    },
+    "catchRecord.addPort.return.validation.enter" : {
+      "comment" : "Add-port, return variant: search field left completely blank on Save and continue.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "cy" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rhowch y porthladd rydych am ei ychwanegu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the port or closest port you returned to"
           }
         }
       }

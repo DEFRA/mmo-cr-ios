@@ -76,7 +76,7 @@ taking either:
   heading+paragraph shape) and "Catch record statuses" (a `HelpItemsList` plus the trailing
   footnote, so the footnote renders inside the same disclosure below the four status items).
 
-Both forms share the same disclosure chevron/title button, expand/collapse state, and left-hand
+Both forms share the same disclosure arrow (bold, filled triangle)/title button, expand/collapse state, and left-hand
 rule styling. An optional `accessibilityIdentifier:` parameter was added so each disclosure's
 button carries a stable identifier (`Home.howToRecord` / `Home.statusHelp`) for UI tests, without
 changing the existing `#Preview` or other call sites' behaviour.
@@ -175,7 +175,7 @@ exercising pagination, not the default records source.
 - **VoiceOver** — warning box combined into "Important, &lt;message&gt;"; column headers marked
   `.isHeader`; date links labelled "View submission for &lt;date&gt;"; pagination container labelled
   "Pagination", controls labelled "Previous page"/"Next page"/"Page N", current page carries
-  `.isSelected`; decorative chevrons `.accessibilityHidden(true)`.
+  `.isSelected`; decorative disclosure arrows `.accessibilityHidden(true)`.
 - **Targets** ≥44×44pt — pagination controls and date links use a 44pt minimum frame.
 - **Colour never the sole signal** — status is always conveyed by the status **text** (not colour
   alone).

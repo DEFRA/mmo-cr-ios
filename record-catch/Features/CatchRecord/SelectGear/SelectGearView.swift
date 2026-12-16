@@ -120,21 +120,6 @@ struct SelectGearView: View {
             }
         }
     }
-
-    /// Builds an already-localised one-line summary of a gear's captured required measurements,
-    /// e.g. "Mesh size (mm): 100, Number of trawl nets: 2", or `nil` when it has none. Generic over
-    /// every gear in the catalogue (see ADR-0012) rather than assuming mesh size specifically.
-    private func measurementSummary(for gear: GearOption) -> String? {
-        let parts = gear.requiredMeasurements.compactMap { measurement -> String? in
-            guard let value = measurement.value else { return nil }
-            return String(
-                format: languageStore.localized("catchRecord.gear.measurement.summary"),
-                languageStore.localized(measurement.labelKey),
-                value
-            )
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: ", ")
-    }
 }
 #Preview("English") {
     SelectGearView(
@@ -159,4 +144,27 @@ struct SelectGearView: View {
     )
     .environment(AppLanguageStore.preview)
     .environment(\.dynamicTypeSize, .accessibility5)
+}
+
+// Two favourite gears, each with its own captured required measurement — verifies that the
+// saved required-measurement subtitle (e.g. "100mm mesh") shows independently per gear, matching
+// the approved Figma "Gear selection (2 gears selection)" design.
+#Preview("Two gears selected") {
+    SelectGearView(
+        vessel: "ACHILLES",
+        referenceNumber: "A1234520260727150815",
+        router: CatchRecordRouter(),
+        favouriteGears: StubFavouriteGearProvider(
+            initialFavourites: [
+                GearOption.seineNets.withRequiredMeasurements([
+                    GearMeasurement(id: "meshSize", labelKey: "catchRecord.gear.measurement.meshSize", value: 100)
+                ]),
+                GearOption(id: "DRB", name: "Dredge", variableMeasurements: [.timesShot])
+                    .withRequiredMeasurements([
+                        GearMeasurement(id: "numberOfDredges", labelKey: "catchRecord.gear.measurement.numberOfDredges", value: 2)
+                    ])
+            ]
+        )
+    )
+    .environment(AppLanguageStore.preview)
 }

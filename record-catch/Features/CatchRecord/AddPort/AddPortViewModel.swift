@@ -66,10 +66,17 @@ final class AddPortViewModel {
         return ports.first { $0.name == selectedName } ?? PortOption(name: selectedName)
     }
 
+    /// String Catalog key for this screen's H1, matching which port is being added. `nil`
+    /// `returnPhase` (first-time entry, no favourites yet) reads as departure — mirrors
+    /// `completionRoute`'s own treatment of `nil`.
+    var headingKey: String {
+        returnPhase == .return ? "catchRecord.addPort.return.heading" : "catchRecord.addPort.heading"
+    }
+
     /// Current validation message, once a submit has been attempted.
     var validationMessage: ValidationMessage? {
         guard didAttemptSubmit else { return nil }
-        return AddPortValidation.message(query: query, selectedPort: selectedPort)
+        return AddPortValidation.message(query: query, selectedPort: selectedPort, returnPhase: returnPhase)
     }
 
     /// The route to push after a successful save. Pure and independent of async work, so it is

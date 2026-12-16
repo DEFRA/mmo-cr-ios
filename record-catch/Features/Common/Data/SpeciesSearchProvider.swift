@@ -5,7 +5,7 @@ import Foundation
 /// API-shaped: `async throws` so a future real Species API can swap in without changing
 /// `AddSpeciesViewModel` or its tests (see ADR-0004). Stubbed for now.
 nonisolated protocol SpeciesSearchProviding: Sendable {
-    /// Species whose name contains `query` (case-insensitive), or an empty list when `query` is
+    /// Species whose name starts with `query` (case-insensitive), or an empty list when `query` is
     /// shorter than `minimumCharacters`.
     func searchSpecies(matching query: String) async throws -> [SpeciesOption]
 
@@ -268,6 +268,9 @@ nonisolated struct StubSpeciesSearchProvider: SpeciesSearchProviding {
     }
 
     /// Pure filtering, exposed for unit testing without awaiting the async surface.
+    ///
+    /// Matches on a "starts with" (anchored prefix) basis, not "contains" — a predictable,
+    /// GOV.UK-recommended autocomplete match, mirroring `SearchDropdownField.filteredOptions`.
     static func filtered(
         query: String,
         minimumCharacters: Int,
@@ -275,6 +278,6 @@ nonisolated struct StubSpeciesSearchProvider: SpeciesSearchProviding {
     ) -> [SpeciesOption] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= minimumCharacters else { return [] }
-        return species.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        return species.filter { $0.name.range(of: trimmed, options: [.caseInsensitive, .anchored]) != nil }
     }
 }

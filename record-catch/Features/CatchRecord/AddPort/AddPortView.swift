@@ -91,7 +91,7 @@ struct AddPortView: View {
     }
 
     private var heading: String {
-        languageStore.localized("catchRecord.addPort.heading")
+        languageStore.localized(viewModel.headingKey)
     }
 
     private var errorBanner: some View {
@@ -113,6 +113,11 @@ struct AddPortView: View {
 
 #Preview("English — no favourites") {
     AddPortView(vessel: "ACHILLES", referenceNumber: "A1234520260727150815", returnPhase: nil, router: CatchRecordRouter(), favouritePorts: StubFavouritePortsProvider())
+        .environment(AppLanguageStore.preview)
+}
+
+#Preview("English — returning to add the return port") {
+    AddPortView(vessel: "ACHILLES", referenceNumber: "A1234520260727150815", returnPhase: .return, router: CatchRecordRouter(), favouritePorts: StubFavouritePortsProvider())
         .environment(AppLanguageStore.preview)
 }
 

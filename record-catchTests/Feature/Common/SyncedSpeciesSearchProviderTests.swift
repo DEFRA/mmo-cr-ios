@@ -82,7 +82,9 @@ final class SyncedSpeciesSearchProviderTests: XCTestCase {
         ])
         let sut = SyncedSpeciesSearchProvider(store: store)
 
-        let results = try await sut.searchSpecies(matching: "COD")
+        // "Starts with" (anchored prefix), not "contains": match on the species' own name
+        // prefix, not a code embedded later in the string (e.g. "(COD)").
+        let results = try await sut.searchSpecies(matching: "atlantic")
 
         XCTAssertEqual(results.map(\.name), ["Atlantic cod (COD)"])
     }

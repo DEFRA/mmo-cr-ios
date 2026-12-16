@@ -21,11 +21,21 @@ final class PortSearchProviderTests: XCTestCase {
     }
 
     func test_searchPorts_returnsAllMatches() async throws {
+        let sut = BundledPortSearchProvider(names: ["Brixham", "Bridgwater", "Hull"])
+
+        let results = try await sut.searchPorts(matching: "bri")
+
+        XCTAssertEqual(results.map(\.name), ["Brixham", "Bridgwater"])
+    }
+
+    func test_searchPorts_doesNotMatchMidWord() async throws {
+        // "Starts with" (anchored prefix), not "contains": "ham" must not match "Brixham"/
+        // "Shoreham" even though they contain it mid-word.
         let sut = BundledPortSearchProvider(names: ["Brixham", "Shoreham", "Hull"])
 
         let results = try await sut.searchPorts(matching: "ham")
 
-        XCTAssertEqual(results.map(\.name), ["Brixham", "Shoreham"])
+        XCTAssertTrue(results.isEmpty)
     }
 
     func test_searchPorts_trimsWhitespace() async throws {
@@ -53,6 +63,14 @@ final class PortSearchProviderTests: XCTestCase {
         )
         XCTAssertTrue(
             BundledPortSearchProvider.filtered(query: "n", minimumCharacters: 2, ports: ports).isEmpty
+        )
+    }
+
+    func test_filtered_doesNotMatchMidWord() {
+        let ports = [PortOption(name: "Brixham"), PortOption(name: "Newlyn")]
+
+        XCTAssertTrue(
+            BundledPortSearchProvider.filtered(query: "ham", minimumCharacters: 2, ports: ports).isEmpty
         )
     }
 

@@ -79,6 +79,33 @@ final class AddPortViewModelTests: XCTestCase {
         XCTAssertNil(sut.validationMessage)
     }
 
+    // MARK: - Phase-aware heading/validation copy (set off from vs returned to)
+
+    func test_headingKey_firstEntry_defaultsToDeparture() {
+        let sut = makeSUT(returnPhase: nil, router: CatchRecordRouter())
+        XCTAssertEqual(sut.headingKey, "catchRecord.addPort.heading")
+    }
+
+    func test_headingKey_departurePhase_usesDepartureKey() {
+        let sut = makeSUT(returnPhase: .departure, router: CatchRecordRouter())
+        XCTAssertEqual(sut.headingKey, "catchRecord.addPort.heading")
+    }
+
+    func test_headingKey_returnPhase_usesReturnKey() {
+        let sut = makeSUT(returnPhase: .return, router: CatchRecordRouter())
+        XCTAssertEqual(sut.headingKey, "catchRecord.addPort.return.heading")
+    }
+
+    func test_submit_withNoSelection_returnPhase_setsReturnValidationMessage() async {
+        let router = CatchRecordRouter()
+        let sut = makeSUT(returnPhase: .return, router: router)
+
+        await sut.submit()
+
+        XCTAssertEqual(sut.validationMessage, ValidationMessage("catchRecord.addPort.return.validation.enter"))
+        XCTAssertTrue(router.path.isEmpty)
+    }
+
     // MARK: - Completion routing
 
     func test_completionRoute_firstEntry_noSelection_returnsSelectPortDeparture() {

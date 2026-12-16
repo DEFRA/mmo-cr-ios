@@ -128,13 +128,12 @@ Per the figma-design instructions, every deviation from the app DesignSystem / A
 content patterns is recorded here (not silently applied) so it can be logged for governance
 (Delivery Architecture, `delivery.architecture@defra.gov.uk`):
 
-1. **"Create an account" disclosure icon.** The design shows a filled triangle (▼/▶)
-   as the disclosure indicator. This screen reuses the existing, already-accessible
-   `ExpandableHelpSection` component (also used by Home's "How to record a catch" / status-help
-   sections), which renders a chevron (`chevron.down`/`chevron.right`) instead of a filled
-   triangle. Reusing the tested, consistent DesignSystem disclosure pattern was judged to
-   outweigh an exact icon-shape match for this small, purely visual difference; flag for
-   governance sign-off if an exact triangle glyph is required.
+1. **"Create an account" disclosure icon — RESOLVED.** The design shows a filled triangle (▼/▶)
+   as the disclosure indicator. `ExpandableHelpSection` (also used by Home's "How to record a
+   catch" / status-help sections) previously rendered a thin-line chevron
+   (`chevron.down`/`chevron.right`) instead of a filled triangle; it now renders a bold, solid
+   `arrowtriangle.down.fill`/`arrowtriangle.right.fill` matching the design exactly. No further
+   governance action needed for this item.
 
 ## Accessibility identifier note
 

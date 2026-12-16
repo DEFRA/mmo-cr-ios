@@ -7,7 +7,7 @@ import Foundation
 /// `AddPortViewModel` or its tests (see ADR-0004). Backed by the real bundled `ports.geojson`
 /// list (see `BundledPortSearchProvider`) pending a real Ports API.
 nonisolated protocol PortSearchProviding: Sendable {
-    /// Ports whose name contains `query` (case-insensitive), or an empty list when `query` is
+    /// Ports whose name starts with `query` (case-insensitive), or an empty list when `query` is
     /// shorter than `minimumCharacters`.
     func searchPorts(matching query: String) async throws -> [PortOption]
 
@@ -50,10 +50,13 @@ nonisolated struct BundledPortSearchProvider: PortSearchProviding {
     }
 
     /// Pure filtering, exposed for unit testing without awaiting the async surface.
+    ///
+    /// Matches on a "starts with" (anchored prefix) basis, not "contains" — a predictable,
+    /// GOV.UK-recommended autocomplete match, mirroring `SearchDropdownField.filteredOptions`.
     static func filtered(query: String, minimumCharacters: Int, ports: [PortOption]) -> [PortOption] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= minimumCharacters else { return [] }
-        return ports.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        return ports.filter { $0.name.range(of: trimmed, options: [.caseInsensitive, .anchored]) != nil }
     }
 
     /// Loads and parses the bundled `ports.geojson` resource into search options. Falls back to an

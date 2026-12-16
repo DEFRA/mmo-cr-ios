@@ -59,6 +59,7 @@ final class ValidationStringCatalogIntegrityTests: XCTestCase {
 
         // Type-ahead search fields: blank vs typed-but-unselected (GOV.UK "Be specific")
         "catchRecord.addPort.validation.enter",
+        "catchRecord.addPort.return.validation.enter",
         "catchRecord.addGear.validation.enter",
         "catchRecord.manualEntry.validation.enter",
         "catchRecord.manualEntry.validation.select",

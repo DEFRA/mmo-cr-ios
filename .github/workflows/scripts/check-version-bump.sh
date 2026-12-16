@@ -26,23 +26,24 @@ case "$TAG_LOOKUP" in
   *) fail "Could not query remote tags (git exit ${TAG_LOOKUP}); refusing to assume ${TAG} is new." ;;
 esac
 
-# Compare with the latest target branch so a PR that is behind can't reuse a number already merged.
+# Compare with the latest target (merge queue: its base commit) so a stale PR can't reuse a merged number.
+BASE_REVISION="${BASE_REVISION:-origin/${GITHUB_BASE_REF:?}}"
+BASE_LABEL="${GITHUB_BASE_REF:-${BASE_REVISION}}"
 BASE_FILE="$(mktemp)"
-if git show "origin/${GITHUB_BASE_REF:?}:${VERSION_FILE}" > "$BASE_FILE" 2>/dev/null; then
-  read -r BASE_VERSION BASE_BUILD <<< "$(read_project_version "$BASE_FILE")"
-else
-  # The target branch predates version.properties (ADR-0031): its version is still in project.pbxproj.
-  git show "origin/${GITHUB_BASE_REF}:${LEGACY_PBXPROJ}" > "$BASE_FILE"
-  read -r BASE_VERSION BASE_BUILD <<< "$(read_legacy_pbxproj_version "$BASE_FILE")"
+if ! git show "${BASE_REVISION}:${VERSION_FILE}" > "$BASE_FILE" 2>/dev/null; then
+  rm -f "$BASE_FILE"
+  echo "${BASE_LABEL} has no ${VERSION_FILE} yet; merging this PR will publish ${TAG}."
+  exit 0
 fi
+read -r BASE_VERSION BASE_BUILD <<< "$(read_project_version "$BASE_FILE")"
 rm -f "$BASE_FILE"
 
 LOWEST="$(printf '%s\n%s\n' "$VERSION" "$BASE_VERSION" | sort -V | head -n1)"
 if [[ "$VERSION" != "$BASE_VERSION" && "$LOWEST" == "$VERSION" ]]; then
-  fail "MARKETING_VERSION ${VERSION} is lower than ${BASE_VERSION} on ${GITHUB_BASE_REF}."
+  fail "MARKETING_VERSION ${VERSION} is lower than ${BASE_VERSION} on ${BASE_LABEL}."
 fi
 if [[ "$VERSION" == "$BASE_VERSION" && "$BASE_BUILD" =~ ^[0-9]+$ ]] && (( BUILD <= BASE_BUILD )); then
-  fail "CURRENT_PROJECT_VERSION ${BUILD} must be higher than ${BASE_BUILD} on ${GITHUB_BASE_REF} (version ${VERSION})."
+  fail "CURRENT_PROJECT_VERSION ${BUILD} must be higher than ${BASE_BUILD} on ${BASE_LABEL} (version ${VERSION})."
 fi
 
-echo "Version bump OK: ${GITHUB_BASE_REF} has ${BASE_VERSION} (${BASE_BUILD}); merging this PR will publish ${TAG}."
+echo "Version bump OK: ${BASE_LABEL} has ${BASE_VERSION} (${BASE_BUILD}); merging this PR will publish ${TAG}."

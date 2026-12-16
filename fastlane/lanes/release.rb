@@ -89,7 +89,8 @@ platform :ios do
     )
     CrRelease::PackageChecks.verify!(exported_app, app: app, config: config, build_number: build_number, uuids: uuids)
 
-    upload = { api_key: api_key, ipa: ipa, app_identifier: app[:app_identifier] }
+    # Explicit platform: fastlane#30850 can pass altool an empty -t on Xcode 27.
+    upload = { api_key: api_key, ipa: ipa, app_identifier: app[:app_identifier], app_platform: "ios" }
     if groups.empty?
       upload_to_testflight(**upload, distribute_external: false, skip_waiting_for_build_processing: true)
     else
@@ -165,7 +166,7 @@ platform :ios do
     CrRelease::PackageChecks.verify!(exported_app, app: app, config: config, build_number: external_build, uuids: uuids)
     CrRelease::PackageChecks.expect_no_leaks!(exported_app, internal_only_hosts)
 
-    upload_to_testflight(**distribution, ipa: ipa, skip_waiting_for_build_processing: false)
+    upload_to_testflight(**distribution, ipa: ipa, app_platform: "ios", skip_waiting_for_build_processing: false)
     CrRelease::Report.append_summary("Release #{stage}", summary.merge("Result" => "uploaded to external TestFlight #{groups.join(', ')}"))
     UI.success("#{app[:app_identifier]} build #{external_build} -> external TestFlight #{groups} " \
                "(same compiled code as build #{internal_build})")

@@ -25,7 +25,7 @@ release engineering. Any deviation from a DEFRA standard must be raised as a gov
   (separately-hosted) Android apps. It is the Apple release toolkit, **not** a second orchestrator. Build,
   sign, version, and upload to TestFlight / App Store Connect are all driven by Fastlane lanes. Do **not**
   introduce a second deployment mechanism.
-- **Build infrastructure:** **GitHub-hosted macOS runners** (e.g. `macos-15`). Do not assume self-hosted
+- **Build infrastructure:** **GitHub-hosted macOS runners** (e.g. `xcode-27`, the image carrying the Xcode major App Store Connect requires). Do not assume self-hosted
   Macs. Pin the runner image and the Xcode version explicitly so builds are reproducible.
 - **Quality/coverage:** **SonarCloud** (DEFRA organisation) is the source of truth for coverage and the
   quality gate.

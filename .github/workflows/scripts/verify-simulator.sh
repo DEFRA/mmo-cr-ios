@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-xcodebuild -version
-
 # The default Xcode's iOS Simulator runtime isn't always pre-cached on the runner image, so fetch it on demand.
 if ! xcrun simctl list devices available 2>/dev/null | grep -qE "iPhone 17 \("; then
   echo "iPhone 17 simulator not found — downloading the iOS Simulator platform..."

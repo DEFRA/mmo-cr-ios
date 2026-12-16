@@ -68,7 +68,8 @@ Create a `Gemfile` pinning `fastlane` (and any plugins). Commit `Gemfile.lock`. 
 
 ### 2. PR CI workflow — `.github/workflows/ios-ci.yml`
 - Triggers: `pull_request` to `main` and `push` to `main`.
-- `runs-on: macos-15`; pin the Xcode version; cache SPM + Bundler.
+- `runs-on: xcode-27` (pin the image carrying the required Xcode major); fail fast if the iOS SDK is below the
+  App Store Connect minimum; cache SPM + Bundler.
 - Steps: **SwiftLint** → **build** → **unit/UI tests with coverage** (`xcodebuild test` /
   `fastlane test`, enable code coverage) → **SonarCloud** scan (upload coverage; enforce the quality gate).
 - `permissions:` least-privilege; `concurrency:` cancels superseded PR runs.
@@ -139,7 +140,7 @@ source of truth; wire it as a required check on `main`.
 
 ### 7. CodeQL — separate advanced-setup workflow `.github/workflows/codeql.yml`
 Maintain CodeQL as its **own** workflow (not folded into CI or release):
-- Language `swift`; `runs-on: macos-15`; triggers on `pull_request`/`push` to `main` and a weekly
+- Language `swift`; `runs-on: xcode-27`; triggers on `pull_request`/`push` to `main` and a weekly
   `schedule`.
 - Give it an **explicit Swift build** (init → build the app/scheme → analyze) so analysis is reproducible;
   `permissions: security-events: write`.

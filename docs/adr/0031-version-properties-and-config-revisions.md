@@ -51,7 +51,8 @@ CURRENT_PROJECT_VERSION = 40
   `verify-app-version.sh`, which checks the values Xcode resolves for Debug and Release; and the `compile` lane
   fails unless the archive's `CFBundleShortVersionString` / `CFBundleVersion` equal the file.
 - Tag format, the PR bump rule and CI tagging are unchanged (`v<MARKETING_VERSION>-BUILD_<CURRENT_PROJECT_VERSION>`).
-  For the PR that introduces this file the bump check reads the target branch's version from `project.pbxproj`.
+  The bump check reads only `version.properties`: a target with no such file has nothing to compare against, so
+  the check passes. (The one-off `project.pbxproj` fallback used by the PR that introduced the file was removed.)
 
 ### 2. TestFlight build numbers say what they are
 

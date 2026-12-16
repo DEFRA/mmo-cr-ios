@@ -158,9 +158,10 @@ certificate and key into an empty store, adding the Test and Prod profiles, and 
     from the queue branch name and re-runs the bump check against `merge_group.base_sha`, so two PRs bumped from
     the same `main` cannot share a build number. The bump check reads only `version.properties`. A final
     `main-idle` job waits up to 45 minutes for any other *iOS CI* run on `main` to finish, so a merge never
-    rejects that run's tag push or cancels a pending `main` run. It only blocks merges once "Main idle check"
-    is a required status check in the `main` ruleset. Because `build-test` (up to 60 min on Xcode 27) and
-    `main-idle` (up to 50 min) run in sequence, the queue's check timeout must be at least 120 minutes.
+    rejects that run's tag push or cancels a pending `main` run. "Main idle check" is deliberately **not** a
+    required status check (it is not part of the DEFRA standard required checks), so it is advisory: the queue
+    can merge before it finishes, and a failure is a visible warning to re-run tagging rather than a merge
+    block. The queue's status check timeout is 120 minutes, which covers `build-test` (up to 60 min on Xcode 27).
 
 ## Post-POC hardening (required before real Test/Prod releases)
 

@@ -58,7 +58,8 @@ supplies them as parameters. Content, top to bottom:
    - *Get help with your record* — phone number + opening hours, call-cost notice, out-of-hours
      automated-line notice.
 6. **`ExpandableHelpSection`** (generic `content:` form) — "Catch record statuses"
-   (`Home.statusHelp`) (Unsent / Submitted / Amended / Late), copy routed through `home.help.*`,
+   (`Home.statusHelp`) (Draft/Unsent / Submitted / Complete-Pending / Amended / Late — see the
+   2026-12 amendment below), copy routed through `home.help.*`,
    followed by a plain-text footnote (`home.help.footnote.body`/`home.help.footnote.link`,
    `Home.statusHelp.footnote`) — see the deviation register below for why it is plain text rather
    than a link.
@@ -310,3 +311,18 @@ The default app root stays `SignInView`. A `-uiTestHome` launch argument in
 `App/record_catchApp.swift` shows `HomeView` instead (injecting `AppLanguageStore` + locale exactly
 as the current root does) for lightweight UI-test hosting. `ContentView` / the SwiftData template is
 untouched.
+
+## Amendment (2026-12) — real server records, Complete/Pending now explained
+
+Two functional changes, not a visual/Figma change (no deviation-register entry needed):
+
+1. **Server records are now real, not stubbed.** Section 3 above ("Server records... are sourced
+   from a stub") is superseded: `RemoteServerRecordsProvider` now fetches the signed-in user's own
+   backend-held records via `CatchRecordServicing.listCatchRecords` (ADR-0015 amendment). A record
+   held only on the backend (e.g. from another device, or surviving a reinstall) now appears
+   correctly as Submitted/Amended, de-duplicated against any local copy by server id.
+2. **"Catch record statuses" now explains five statuses, not four.** The help section previously
+   omitted **Complete/Pending** (`home.help.completePending.*`) even though it is a live, real
+   status shown in the table (ADR-0028) — a content gap against the user story's own goal of
+   "clearly understand the current state of each catch record". It is now listed between Submitted
+   and Amended, matching the order the statuses occur in a record's lifecycle.

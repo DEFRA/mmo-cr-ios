@@ -85,6 +85,10 @@ struct HomeView: View {
                             description: languageStore.localized("home.help.submitted.description")
                         ),
                         HelpItem(
+                            heading: languageStore.localized("home.help.completePending.heading"),
+                            description: languageStore.localized("home.help.completePending.description")
+                        ),
+                        HelpItem(
                             heading: languageStore.localized("home.help.amended.heading"),
                             description: languageStore.localized("home.help.amended.description")
                         ),

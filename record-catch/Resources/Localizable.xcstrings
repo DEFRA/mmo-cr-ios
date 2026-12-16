@@ -4124,7 +4124,8 @@
       }
     },
     "home.help.completePending.description" : {
-      "extractionState" : "stale",
+      "comment" : "Help item description for the Complete/Pending status. Welsh needs confirmation by a Welsh speaker (see needs_review state).",
+      "extractionState" : "manual",
       "localizations" : {
         "cy" : {
           "stringUnit" : {
@@ -4141,7 +4142,8 @@
       }
     },
     "home.help.completePending.heading" : {
-      "extractionState" : "stale",
+      "comment" : "Help item heading for the Complete/Pending status. Welsh needs confirmation by a Welsh speaker (see needs_review state).",
+      "extractionState" : "manual",
       "localizations" : {
         "cy" : {
           "stringUnit" : {

@@ -23,7 +23,7 @@ nonisolated enum PersistedCatchRecordStatus: String, Codable, Sendable {
     case complete = "COMPLETE"
 }
 
-nonisolated enum DisplayCatchRecordStatus: String, Codable, Sendable {
+nonisolated enum DisplayCatchRecordStatus: String, Codable, Sendable, CaseIterable {
     case draft = "Draft"
     case amended = "Amended"
     case submitted = "Submitted"

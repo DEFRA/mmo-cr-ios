@@ -1,29 +1,63 @@
 import Foundation
 
-/// Supplies submitted/amended/late records from the (not-yet-built) MMO backend.
+/// Supplies the signed-in user's own backend-held records (Draft/Submitted/Amended — see
+/// `CatchRecordServicing.listCatchRecords`) for Home's "All Records" dashboard.
 ///
-/// API-shaped stub seam, mirroring `FavouritePortsProviding`/`CatchRecordSubmissionServicing` (see
-/// ADR-0004/0015): there is no real backend yet, so `StubServerRecordsProvider` returns no
-/// records. A real implementation can swap in later without changing `MergingRecordsRepository`
-/// or its tests.
+/// API-shaped seam, mirroring `FavouritePortsProviding`/`CatchRecordSubmissionServicing` (see
+/// ADR-0004/0015): `RemoteServerRecordsProvider` is the real, network-backed implementation
+/// (ADR-0015 "real server records" amendment); `StubServerRecordsProvider` remains the safe,
+/// always-succeeding default for previews and `-uiTest*` launches, which never depend on live
+/// network access.
 nonisolated protocol ServerRecordsProviding: Sendable {
-    /// Every server-held record (submitted, amended, late) visible to the current user.
+    /// Every server-held record (Draft/Submitted/Amended) visible to the current user.
     func serverRecords() async throws -> [SubmissionRow]
 }
 
-/// Always-succeeding stand-in for the real Records API (see ADR-0015) — there is no real backend
-/// yet, so this returns no rows. Home therefore only ever shows genuine data: real, persisted
-/// local Unsent drafts (merged in by `MergingRecordsRepository`), never placeholder/example
-/// records. Swap in a real implementation here once the backend exists, with no change required
-/// to `MergingRecordsRepository` or its call sites.
+/// Always-succeeding stand-in for the real Records API (see ADR-0015) — returns no rows. Used by
+/// previews and `-uiTest*` launches so Home never depends on live network access; the production
+/// composition root (`CatchRecordHostView`) wires `RemoteServerRecordsProvider` instead.
 nonisolated struct StubServerRecordsProvider: ServerRecordsProviding {
     func serverRecords() async throws -> [SubmissionRow] {
         []
     }
 }
 
+/// The real, network-backed `ServerRecordsProviding`, backed by
+/// `CatchRecordServicing.listCatchRecords` (ADR-0015 "real server records" amendment, closing the
+/// gap flagged in that ADR's original "Scope" section). Fetches **every** status (no `status`
+/// filter — AC2/AC5/AC8 require Submitted *and* Amended to both be visible, and a `DRAFT` the
+/// backend holds but this device has no local copy of should still surface rather than vanish),
+/// bounded by the Catch Recording Service's own maximum page size (`maxLimit` — 100, confirmed
+/// against the service's own OpenAPI spec's `ListLimit` parameter).
+///
+/// Each listing item's own `displayStatus` (computed and returned by the backend — AC8's "UI
+/// determines status using the backend status together with UI business rules" is satisfied here
+/// by simply trusting that pre-computed field, since a server-origin row has no on-device queue
+/// state of its own to apply `CatchRecordStatusResolver.status(queueState:backendStatus:
+/// submissionCount:)` against) is mapped via `CatchRecordStatusResolver.status
+/// (backendDisplayStatus:)`.
+nonisolated struct RemoteServerRecordsProvider: ServerRecordsProviding {
+    /// The Catch Recording Service's documented maximum `limit` (see `docs/api/catch-recording-
+    /// service-openapi.yaml`'s `ListLimit` parameter, `maximum: 100`). There is no cursor/offset
+    /// parameter in the current API contract, so a user with more than this many records would not
+    /// see the remainder on Home — a known limitation, flagged rather than silently truncated
+    /// without record (see ADR-0015's amendment).
+    static let maxLimit = 100
+
+    private let service: any CatchRecordServicing
+
+    init(service: any CatchRecordServicing) {
+        self.service = service
+    }
+
+    func serverRecords() async throws -> [SubmissionRow] {
+        let response = try await service.listCatchRecords(limit: Self.maxLimit, status: nil)
+        return response.items.map(RecordsMerging.row(for:))
+    }
+}
+
 /// Supplies the merged, ordered list of rows for Home's trips table: local Unsent drafts (from
-/// `CatchRecordDraftStoring`) plus server records (from `ServerRecordsProviding`) — see ADR-0015.
+/// `CatchRecordDraftStoring`) plus server records (from `ServerRecordsProviding`) — see ADR—0015.
 ///
 /// Explicitly `nonisolated` (mirroring `FavouritePortsProviding`, etc.) so any conformer, in this
 /// module or a test target, satisfies the same, unambiguous isolation for `records()` regardless
@@ -55,10 +89,25 @@ enum RecordsMerging {
         return formatter
     }()
 
+    /// Parses the Catch Recording Service's plain `"yyyy-MM-dd"` trip-date strings (see
+    /// `CatchRecordListingTripDTO.dateEnded`), mirroring the exact format
+    /// `CatchRecordPayloadMapper` uses when *sending* the same field, so round-tripping a date
+    /// through the backend and back never drifts.
+    private static let serverTripDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return formatter
+    }()
+
     /// Placeholder text shown for a draft field not yet captured (e.g. vessel/trip end date before
     /// those journey screens are reached) — see ADR-0015.
     static let placeholder = "—"
-    /// Placeholder "Created by" for local drafts — there is no real auth/user identity yet.
+    /// Placeholder "Created by" for every row on Home: there is no real multi-user visibility yet,
+    /// and `listCatchRecords` is explicitly "the caller's own Catch Records" (owner-scoped per its
+    /// OpenAPI description), so a server row belongs to the signed-in user exactly like a local
+    /// draft — the same placeholder is correct for both.
     static let localCreatedByPlaceholder = "You"
 
     /// Builds the Home row for a persisted local draft, using placeholder text for any field not
@@ -77,13 +126,43 @@ enum RecordsMerging {
             status: status,
             createdBy: localCreatedByPlaceholder,
             localID: status == .unsent ? summary.localID : nil,
+            serverID: summary.serverID,
             sortDate: summary.tripEndDate ?? summary.lastEditedAt
         )
     }
 
-    /// Pure merge/ordering: every row, newest first by `sortDate` (see ADR-0015).
+    /// Builds the Home row for a real backend-held record (`CatchRecordListingItemDTO`, fetched by
+    /// `RemoteServerRecordsProvider` — ADR-0015 "real server records" amendment). Unlike
+    /// `row(for: UnsentDraftSummary)`, this row's status comes straight from the backend's own
+    /// computed `displayStatus` (via `CatchRecordStatusResolver.status(backendDisplayStatus:)`) —
+    /// a server-origin row has no on-device queue state to resolve against. Never resumable/
+    /// deletable (`localID` is always `nil`); carries `serverID` purely so
+    /// `merge(draftRows:serverRows:)` can de-duplicate it against a local row for the same record.
+    static func row(for item: CatchRecordListingItemDTO) -> SubmissionRow {
+        let tripEndDate = item.trip.dateEnded.flatMap(serverTripDateFormatter.date(from:))
+        return SubmissionRow(
+            dateText: tripEndDate.map { dateFormatter.string(from: $0) } ?? placeholder,
+            vesselName: item.vessel.nameSnapshot ?? placeholder,
+            status: CatchRecordStatusResolver.status(backendDisplayStatus: item.displayStatus),
+            createdBy: localCreatedByPlaceholder,
+            serverID: item.id,
+            sortDate: tripEndDate ?? item.updatedAt
+        )
+    }
+
+    /// Pure merge/ordering: every row, newest first by `sortDate` (see ADR-0015), with a server row
+    /// dropped whenever a local row already reports the same `serverID` — a record submitted from
+    /// *this* device is both a local row (which carries live queue state —
+    /// `CatchRecordStatusResolver`'s Complete/Pending/Amended signals) and, once the backend has
+    /// accepted it, a row in `listCatchRecords`'s own response; without this, it would render
+    /// twice (ADR-0015 "real server records" amendment — "no duplicate IDs shown").
     static func merge(draftRows: [SubmissionRow], serverRows: [SubmissionRow]) -> [SubmissionRow] {
-        (draftRows + serverRows).sorted { $0.sortDate > $1.sortDate }
+        let localServerIDs = Set(draftRows.compactMap(\.serverID))
+        let dedupedServerRows = serverRows.filter { row in
+            guard let serverID = row.serverID else { return true }
+            return !localServerIDs.contains(serverID)
+        }
+        return (draftRows + dedupedServerRows).sorted { $0.sortDate > $1.sortDate }
     }
 }
 
@@ -128,7 +207,8 @@ final class MutableStubRecordsProvider: RecordsProviding {
 }
 
 /// The production `RecordsProviding`: every local draft (Unsent and locally-submitted, always
-/// available offline-first) merged with stubbed server records, newest first. `@unchecked
+/// available offline-first) merged with real server records, newest first, de-duplicated by
+/// `serverID` (see `RecordsMerging.merge(draftRows:serverRows:)`). `@unchecked
 /// Sendable` because it is confined to the main actor (`@MainActor`) even though one of its stored
 /// properties (`CatchRecordDraftStoring`, itself `@MainActor`-isolated) is not itself `Sendable` —
 /// safe because every access is already serialised through the main actor.
@@ -146,6 +226,11 @@ final class MergingRecordsRepository: RecordsProviding {
         self.serverRecords = serverRecords
     }
 
+    /// Loads local drafts and server records independently and merges them — a failed server fetch
+    /// (offline, misconfigured, unauthorised — see `RemoteServerRecordsProvider`) never prevents
+    /// local Unsent drafts from showing (offline-first — see ADR-0015 §4); it degrades to an empty
+    /// server contribution instead of throwing `RecordsLoadError.unavailable`, which is reserved
+    /// for the local draft store itself failing (not expected in normal operation).
     func records() async throws -> [SubmissionRow] {
         let summaries = (try? await draftStore.allRecords()) ?? []
         let draftRows = summaries.map { RecordsMerging.row(for: $0) }

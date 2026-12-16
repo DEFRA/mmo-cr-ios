@@ -97,4 +97,36 @@ final class CatchRecordStatusResolverTests: XCTestCase {
         // backendStatus:submissionCount:)`'s inner switch is exhaustive over every backend-persisted
         // status the app recognises (AC7).
     }
+
+    // MARK: - Server-origin status (ADR-0015 "real server records" amendment) — AC2/AC5/AC8
+
+    // A server-origin row (fetched via `CatchRecordServicing.listCatchRecords`, never locally
+    // created/queued) has no on-device queue state to resolve against; it must use the backend's
+    // own computed `displayStatus` directly, never default to Draft/Complete-Pending.
+
+    func test_statusFromBackendDisplayStatus_isDraft_whenBackendDisplayStatusIsDraft() {
+        XCTAssertEqual(CatchRecordStatusResolver.status(backendDisplayStatus: .draft), .unsent)
+    }
+
+    func test_statusFromBackendDisplayStatus_isSubmitted_whenBackendDisplayStatusIsSubmitted() {
+        XCTAssertEqual(CatchRecordStatusResolver.status(backendDisplayStatus: .submitted), .submitted)
+    }
+
+    // "Known backend status gap" (ADR-0028): the backend's own extra `Complete` display value is
+    // treated exactly like `Submitted`, mirroring `PersistedCatchRecordStatus.complete`'s handling.
+    func test_statusFromBackendDisplayStatus_isSubmitted_whenBackendDisplayStatusIsComplete() {
+        XCTAssertEqual(CatchRecordStatusResolver.status(backendDisplayStatus: .complete), .submitted)
+    }
+
+    func test_statusFromBackendDisplayStatus_isAmended_whenBackendDisplayStatusIsAmended() {
+        XCTAssertEqual(CatchRecordStatusResolver.status(backendDisplayStatus: .amended), .amended)
+    }
+
+    func test_statusFromBackendDisplayStatus_everyDisplayCatchRecordStatusCase_mapsToAUIStatus() {
+        for backendDisplayStatus in DisplayCatchRecordStatus.allCases {
+            _ = CatchRecordStatusResolver.status(backendDisplayStatus: backendDisplayStatus)
+        }
+        // No crash / no missing-case compile error is the assertion here — the inner switch is
+        // exhaustive over every `DisplayCatchRecordStatus` case (AC8).
+    }
 }

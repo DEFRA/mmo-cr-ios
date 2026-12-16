@@ -146,4 +146,22 @@ final class HomeUITests: XCTestCase {
         // Expanding the status-help section doesn't also reveal How to record.
         XCTAssertFalse(app.staticTexts["What you need to do"].exists)
     }
+
+    // Regression test: the Complete/Pending status (AC3/AC4, ADR-0028) was shown as a live
+    // status-tag value but never explained in Home's "Catch record statuses" help section
+    // alongside Draft/Submitted/Amended/Late.
+    @MainActor
+    func test_statusHelpSection_explainsEveryStatusIncludingCompletePending() {
+        let app = launchHome()
+
+        let statusHelp = element(app, ID.statusHelp)
+        XCTAssertTrue(statusHelp.waitForExistence(timeout: 5))
+        statusHelp.tap()
+
+        XCTAssertTrue(app.staticTexts["Draft:"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Submitted:"].exists)
+        XCTAssertTrue(app.staticTexts["Complete/Pending:"].exists)
+        XCTAssertTrue(app.staticTexts["Amended:"].exists)
+        XCTAssertTrue(app.staticTexts["Late:"].exists)
+    }
 }

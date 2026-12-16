@@ -324,6 +324,19 @@ removed alongside it, since every remaining `requiredKinds` member uses the same
 rule; a future consumer of `hasData(for:)` with `.vessels` is free to reintroduce a tailored rule if
 one is ever genuinely needed outside this Home gate.
 
+## Addendum (2026-12) — server-origin status source (cross-reference)
+
+ADR-0015's "real server records" amendment wires a real `ServerRecordsProviding` for Home,
+alongside this ADR's local-queue-driven `CatchRecordStatusResolver.status(queueState:
+backendStatus:submissionCount:)`. A record fetched only via `CatchRecordServicing.listCatchRecords`
+(never created/queued from this device) has no on-device queue state to resolve against, so its
+status is instead resolved by a new, equally pure overload,
+`CatchRecordStatusResolver.status(backendDisplayStatus:)`, which trusts the backend's own
+pre-computed `DisplayCatchRecordStatus` directly (`.draft`/`.submitted`/`.complete` →
+`.unsent`/`.submitted`/`.submitted`, `.amended` → `.amended` — the same "known backend status gap"
+folding `.complete` into `.submitted` as the queue-state overload above). See ADR-0015's own
+amendment for the full rationale, the de-duplication rule, and the `listCatchRecords` fetch scope.
+
 ## Consequences
 
 - A catch record is **never lost**: "Accept and submit trip details" always persists and queues the

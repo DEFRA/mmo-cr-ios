@@ -155,7 +155,7 @@ struct SubmissionsTable: View {
     }
 
     /// See `onDateTapped`'s default-parameter doc comment above.
-    static func noOpOnDateTapped(_: SubmissionRow) { }
+    static func noOpOnDateTapped(_: SubmissionRow) { /* no-op default — see doc comment above */ }
 
     /// The ordered column-header titles rendered above the rows. Pure so the
     /// header composition (4 columns incl. Created by) can be unit tested.

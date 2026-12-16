@@ -68,6 +68,13 @@ final class AppLockViewModel {
     }
 
     /// Call once when the screen appears: decides whether to offer re-entry at all.
+    ///
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): this screen is only ever reached when the coordinator already found a valid
+    /// session with the biometric gate active, so `resumeWithoutBiometrics` here only fires for a
+    /// late state change (e.g. the preference was turned off in Settings in the same instant) —
+    /// and even then, the session is still valid, so it resumes straight through rather than
+    /// bouncing to sign-in.
     func evaluateOffer() {
         let offer = BiometricReentryPolicy.offer(
             hasLocalSession: sessionStore.hasLocalSession(),
@@ -78,6 +85,9 @@ final class AppLockViewModel {
         switch offer {
         case .offer:
             state = .locked(message: nil)
+        case .resumeWithoutBiometrics:
+            state = .unlocked
+            onUnlocked()
         case .fallToSignIn:
             state = .fallbackToSignIn
             onFallbackToSignIn()

@@ -18,6 +18,14 @@ struct LaunchArguments {
         // Root session / app-lock (ADR-0009)
         case appLockLocked = "-uiTestAppLockLocked"
         case appLockFallback = "-uiTestAppLockFallback"
+        /// Scrubs the **real**, Keychain-backed session marker/re-entry secret/verification
+        /// timestamp before this launch's phase is computed — the counterpart to
+        /// `-uiTestResetLanguage` for `UserDefaults`. Needed because `-uiTestAuthStub` (ADR-0022
+        /// §10) performs a real sign-in through `KeychainLocalSessionStore`/
+        /// `KeychainSessionVerificationStore` (only the authenticator itself is faked), which
+        /// otherwise leaks a persisted local session into every later bare `app.launch()` in the
+        /// same simulator run (see `SignInUITests`'s teardown use of this flag).
+        case resetSession = "-uiTestResetSession"
 
         // Tab / feature hosting
         case home = "-uiTestHome"

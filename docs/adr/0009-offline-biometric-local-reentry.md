@@ -137,6 +137,46 @@ unchanged and still runs on top of that session. Wrapping the re-entry secret it
 real refresh token (rather than today's opaque locally-generated value) remains outstanding and is
 carried forward as a standing obligation in ADR-0022's Consequences.
 
+## Addendum (2026-12): biometric re-entry is an optional extra layer, not a requirement to resume
+
+**Correction to this ADR's original decision table.** `BiometricReentryPolicy.offer` and
+`RootSessionCoordinator.computeLocalPhase` previously treated every reason the biometric gate
+wasn't active — preference turned off, biometrics unavailable/not enrolled, or the re-entry secret
+not (yet) provisioned — identically to "no local session at all": all four collapsed to
+`.fallToSignIn` and forced the user back to the full sign-in form. In practice this meant a user
+who had **never opted in** to Face ID/Touch ID re-entry was asked to sign in again on *every* cold
+launch and every return from the background, even though their underlying Entra session (ADR-0022
+§5's 14-day offline grace period / online silent refresh) was still perfectly valid. That is not
+what this ADR intended and is not the product requirement: biometric re-entry was always meant to
+be **optional, additional** security a user chooses to turn on — never a precondition for keeping
+an already-valid session.
+
+**Decision:** `BiometricReentryOffer` now distinguishes the two situations:
+
+- **No local session at all** (`sessionStore.hasLocalSession() == false`) → `.fallToSignIn`. This is
+  the only case that still forces the sign-in form from this policy.
+- **A valid local session exists but the biometric gate isn't active** (preference off, biometrics
+  unavailable, or the secret isn't provisioned) → `.resumeWithoutBiometrics(reason)`. The app
+  resumes straight into `.preparingData`/`.home` — the same destination a successful biometric
+  unlock would reach — with no extra prompt. This is not treated as a failure anywhere in the
+  stack: `RootSessionCoordinator.computeLocalPhase`, `RootSessionCoordinator.refreshPhase` (the
+  foreground re-check) and `AppLockViewModel.evaluateOffer` (the defensive re-check on the app-lock
+  screen itself) all resume rather than sign out.
+- Only a session that is **genuinely no longer valid** — no local session marker, or offline past
+  the ADR-0022 §5 grace period, or an online silent refresh reporting
+  `.reauthenticationRequired`/`.noAccount` (`RootSessionCoordinator.verifySessionInBackground`) —
+  still returns the user to sign-in. Those checks are unchanged by this addendum.
+- `RootSessionCoordinator.refreshPhase()` additionally never re-derives `.home` back down to
+  `.preparingData` on a foreground transition for a non-biometric-gated session — there is nothing
+  to re-lock or re-prepare, so the screen the user was already on is left alone. The lock lifecycle
+  in §4 above (re-showing the app-lock screen itself on every foreground) still applies exactly as
+  written, but only when the biometric gate is actually active for that session.
+
+This does not change the opt-in mechanics of §8 (turning the Settings toggle on still requires a
+live successful biometric evaluation before the preference is persisted) or the Keychain/Secure
+Enclave design in §1–§3. It only corrects what happens when the gate is **not** active: resume,
+don't sign out.
+
 ## References
 
 

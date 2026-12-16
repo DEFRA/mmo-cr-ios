@@ -97,28 +97,43 @@ final class RootSessionCoordinator {
         self.isUITesting = isUITesting
         self.phase = Self.computeLocalPhase(
             biometricAuthenticator: biometricAuthenticator,
-            sessionStore: sessionStore,
-            secretStore: secretStore,
-            preferenceStore: preferenceStore,
-            verificationStore: verificationStore,
+            stores: stores,
             connectivityMonitor: connectivityMonitor,
-            offlineAccessPolicy: offlineAccessPolicy
+            offlineAccessPolicy: offlineAccessPolicy,
+            isUITesting: isUITesting
         )
     }
 
     /// Re-evaluates `phase` from current store state — called when returning to the foreground
     /// after backgrounding (ADR-0009 §4), and kicks off a background silent session check
     /// (ADR-0022 §5) that can move the user to sign-in if the session is no longer valid.
+    ///
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): when it isn't active (opted out, unavailable, or not provisioned) but the
+    /// session itself is still valid, returning from the background must not bounce the user back
+    /// through `.preparingData` — there's nothing to re-lock or re-prepare, so the screen they were
+    /// already on (e.g. `.home`) is left alone. The recomputed phase still applies normally for
+    /// every other transition (re-locking a biometric-gated session, or moving to `.signIn` when
+    /// the session is genuinely no longer valid).
     func refreshPhase() {
-        phase = Self.computeLocalPhase(
+        let recomputed = Self.computeLocalPhase(
             biometricAuthenticator: biometricAuthenticator,
-            sessionStore: sessionStore,
-            secretStore: secretStore,
-            preferenceStore: preferenceStore,
-            verificationStore: verificationStore,
+            stores: SessionStores(
+                sessionStore: sessionStore,
+                secretStore: secretStore,
+                preferenceStore: preferenceStore,
+                verificationStore: verificationStore
+            ),
             connectivityMonitor: connectivityMonitor,
-            offlineAccessPolicy: offlineAccessPolicy
+            offlineAccessPolicy: offlineAccessPolicy,
+            isUITesting: isUITesting
         )
+        if phase == .home, recomputed == .preparingData {
+            // Still a valid, non-biometric-gated session — nothing changed that requires
+            // re-preparing data or re-locking; stay on `.home`.
+        } else {
+            phase = recomputed
+        }
         guard !skipsBackgroundVerification else { return }
         Task { await verifySessionInBackground() }
     }
@@ -206,32 +221,38 @@ final class RootSessionCoordinator {
     /// Decides the phase from local state only (no network): no local session → sign-in;
     /// otherwise, online presumed reachable (a background check corrects this — see
     /// `verifySessionInBackground()`) or within the offline grace period → fall through to the
-    /// existing ADR-0009 biometric-reentry decision; past the grace period while offline →
-    /// sign-in (ADR-0022 §5).
+    /// biometric re-entry decision; past the grace period while offline → sign-in (ADR-0022 §5).
+    ///
+    /// Biometric re-entry is an **optional extra layer of security** (ADR-0009 addendum,
+    /// 2026-12): a valid session resumes straight to `.preparingData`/`.home` whether or not that
+    /// gate is active — only `.offer` adds the app-lock screen on top, and only a genuinely
+    /// invalid/expired session ever falls back to `.signIn`.
+    /// - Parameter stores: the four local-session/offline-re-entry stores, bundled via
+    ///   `SessionStores` (as in `init`) to keep this function within SonarCloud's 7-parameter
+    ///   limit (swift:S107).
     private static func computeLocalPhase(
         biometricAuthenticator: BiometricAuthenticating,
-        sessionStore: LocalSessionStoring,
-        secretStore: ReentrySecretStoring,
-        preferenceStore: BiometricPreferenceStoring,
-        verificationStore: SessionVerificationStoring,
+        stores: SessionStores,
         connectivityMonitor: ConnectivityMonitoring,
-        offlineAccessPolicy: OfflineAccessPolicy
+        offlineAccessPolicy: OfflineAccessPolicy,
+        isUITesting: Bool
     ) -> RootPhase {
-        guard sessionStore.hasLocalSession() else { return .signIn }
+        guard stores.sessionStore.hasLocalSession() else { return .signIn }
 
         if !connectivityMonitor.isOnline {
-            let allowed = offlineAccessPolicy.allowsOfflineAccess(lastVerified: verificationStore.lastVerified())
+            let allowed = offlineAccessPolicy.allowsOfflineAccess(lastVerified: stores.verificationStore.lastVerified())
             guard allowed else { return .signIn }
         }
 
         let offer = BiometricReentryPolicy.offer(
             hasLocalSession: true,
-            preferenceEnabled: preferenceStore.isFaceIDEnabled(),
+            preferenceEnabled: stores.preferenceStore.isFaceIDEnabled(),
             availability: biometricAuthenticator.biometricAvailability(),
-            secretExists: secretStore.secretExists()
+            secretExists: stores.secretStore.secretExists()
         )
         switch offer {
         case .offer: return .appLock
+        case .resumeWithoutBiometrics: return isUITesting ? .home : .preparingData
         case .fallToSignIn: return .signIn
         }
     }
@@ -285,6 +306,10 @@ extension RootSessionCoordinator {
         }
 
         if launchArguments.contains(.appLockFallback) {
+            // Biometrics unavailable with preference off/secret unprovisioned no longer forces
+            // sign-in (ADR-0009 addendum, 2026-12 — biometrics are an optional extra layer): this
+            // fixture now represents a valid session resuming straight through without the
+            // biometric gate.
             return RootSessionCoordinator(
                 authServices: AuthenticationServices(authenticator: authenticator, passwordResetter: passwordResetter),
                 biometricAuthenticator: FakeBiometricAuthenticator(availability: .unavailable(.noBiometryEnrolled)),
@@ -306,6 +331,19 @@ extension RootSessionCoordinator {
         // check, so tests need a known "off" starting value.
         if launchArguments.contains(.manageAccount) || launchArguments.contains(.settings) {
             UserDefaults.standard.removeObject(forKey: UserDefaultsBiometricPreferenceStore.storageKey)
+        }
+
+        // Scrubs the real, Keychain-backed session marker/re-entry secret/verification timestamp
+        // before this launch's phase is computed (see `.resetSession`'s doc comment) — otherwise a
+        // real sign-in performed by an earlier `-uiTestAuthStub` launch (e.g. `SignInUITests`)
+        // would persist in the Keychain and leak into every later bare launch in the same
+        // simulator run, now that a valid session correctly resumes rather than being masked by
+        // the biometric-preference-disabled bug this coordinator used to have (ADR-0009 addendum,
+        // 2026-12).
+        if launchArguments.contains(.resetSession) {
+            try? KeychainLocalSessionStore().endSession()
+            try? KeychainReentrySecretStore().clearSecret()
+            try? KeychainSessionVerificationStore().clear()
         }
 
         // Every other `-uiTest*` launch falls through to the real, store-backed coordinator below

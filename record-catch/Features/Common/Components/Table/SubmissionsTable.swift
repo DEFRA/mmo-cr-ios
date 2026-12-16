@@ -141,7 +141,9 @@ struct SubmissionsTable: View {
         viewSubmissionFormat: String = "View submission for %@",
         // No-op default: intentionally empty for previews/tests that render the table without
         // wiring row-tap navigation; real call sites (e.g. `HomeView`) always supply a handler.
-        onDateTapped: @escaping (SubmissionRow) -> Void = { _ in }
+        // A named static function (rather than an inline closure literal) so it can be invoked
+        // directly and deterministically from `SubmissionsTableTests` for coverage purposes.
+        onDateTapped: @escaping (SubmissionRow) -> Void = SubmissionsTable.noOpOnDateTapped
     ) {
         self.rows = rows
         self.headerEndDate = headerEndDate
@@ -151,6 +153,9 @@ struct SubmissionsTable: View {
         self.viewSubmissionFormat = viewSubmissionFormat
         self.onDateTapped = onDateTapped
     }
+
+    /// See `onDateTapped`'s default-parameter doc comment above.
+    static func noOpOnDateTapped(_: SubmissionRow) { /* no-op default — see doc comment above */ }
 
     /// The ordered column-header titles rendered above the rows. Pure so the
     /// header composition (4 columns incl. Created by) can be unit tested.

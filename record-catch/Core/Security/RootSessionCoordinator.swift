@@ -97,10 +97,7 @@ final class RootSessionCoordinator {
         self.isUITesting = isUITesting
         self.phase = Self.computeLocalPhase(
             biometricAuthenticator: biometricAuthenticator,
-            sessionStore: sessionStore,
-            secretStore: secretStore,
-            preferenceStore: preferenceStore,
-            verificationStore: verificationStore,
+            stores: stores,
             connectivityMonitor: connectivityMonitor,
             offlineAccessPolicy: offlineAccessPolicy,
             isUITesting: isUITesting
@@ -121,10 +118,12 @@ final class RootSessionCoordinator {
     func refreshPhase() {
         let recomputed = Self.computeLocalPhase(
             biometricAuthenticator: biometricAuthenticator,
-            sessionStore: sessionStore,
-            secretStore: secretStore,
-            preferenceStore: preferenceStore,
-            verificationStore: verificationStore,
+            stores: SessionStores(
+                sessionStore: sessionStore,
+                secretStore: secretStore,
+                preferenceStore: preferenceStore,
+                verificationStore: verificationStore
+            ),
             connectivityMonitor: connectivityMonitor,
             offlineAccessPolicy: offlineAccessPolicy,
             isUITesting: isUITesting
@@ -228,28 +227,28 @@ final class RootSessionCoordinator {
     /// 2026-12): a valid session resumes straight to `.preparingData`/`.home` whether or not that
     /// gate is active — only `.offer` adds the app-lock screen on top, and only a genuinely
     /// invalid/expired session ever falls back to `.signIn`.
+    /// - Parameter stores: the four local-session/offline-re-entry stores, bundled via
+    ///   `SessionStores` (as in `init`) to keep this function within SonarCloud's 7-parameter
+    ///   limit (swift:S107).
     private static func computeLocalPhase(
         biometricAuthenticator: BiometricAuthenticating,
-        sessionStore: LocalSessionStoring,
-        secretStore: ReentrySecretStoring,
-        preferenceStore: BiometricPreferenceStoring,
-        verificationStore: SessionVerificationStoring,
+        stores: SessionStores,
         connectivityMonitor: ConnectivityMonitoring,
         offlineAccessPolicy: OfflineAccessPolicy,
         isUITesting: Bool
     ) -> RootPhase {
-        guard sessionStore.hasLocalSession() else { return .signIn }
+        guard stores.sessionStore.hasLocalSession() else { return .signIn }
 
         if !connectivityMonitor.isOnline {
-            let allowed = offlineAccessPolicy.allowsOfflineAccess(lastVerified: verificationStore.lastVerified())
+            let allowed = offlineAccessPolicy.allowsOfflineAccess(lastVerified: stores.verificationStore.lastVerified())
             guard allowed else { return .signIn }
         }
 
         let offer = BiometricReentryPolicy.offer(
             hasLocalSession: true,
-            preferenceEnabled: preferenceStore.isFaceIDEnabled(),
+            preferenceEnabled: stores.preferenceStore.isFaceIDEnabled(),
             availability: biometricAuthenticator.biometricAvailability(),
-            secretExists: secretStore.secretExists()
+            secretExists: stores.secretStore.secretExists()
         )
         switch offer {
         case .offer: return .appLock

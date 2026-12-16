@@ -78,7 +78,7 @@ jobs:
   compile:
     name: Compile ${{ matrix.app }}
     needs: validate
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: release-build
     strategy:
@@ -99,6 +99,10 @@ jobs:
         with:
           name: release-archive-${{ matrix.app }}
           path: build
+
+      - name: Verify iOS SDK
+        if: ${{ steps.reuse.outcome != 'success' }}
+        run: bash .github/workflows/scripts/verify-ios-sdk.sh
 
       - name: Set up Ruby and Fastlane
         if: ${{ steps.reuse.outcome != 'success' }}
@@ -146,7 +150,7 @@ jobs:
     name: Release dev (Dev app, internal and external TestFlight)
     needs: [validate, compile]
     if: ${{ inputs.dev }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: dev
     steps:
@@ -198,7 +202,7 @@ jobs:
     name: Release test (Test app, internal TestFlight)
     needs: [validate, compile, dev]
     if: ${{ !cancelled() && inputs.test && needs.compile.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: test
     steps:
@@ -262,7 +266,7 @@ jobs:
     name: Release perf-test (Test app, external TestFlight N.R.1)
     needs: [validate, test]
     if: ${{ !cancelled() && needs.test.result == 'success' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: perf-test
     steps:
@@ -311,7 +315,7 @@ jobs:
     name: Release ext-test (Prod app, internal TestFlight)
     needs: [validate, compile, dev, test, perf-test]
     if: ${{ !cancelled() && inputs.prod && needs.compile.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: ext-test
     steps:
@@ -374,7 +378,7 @@ jobs:
     name: Release pre-prod (Prod app, external TestFlight N.R.1)
     needs: [validate, ext-test]
     if: ${{ !cancelled() && needs.ext-test.result == 'success' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: pre-prod
     steps:

@@ -24,9 +24,9 @@ bundle-ID reconciliation.
 ### 1. GitHub Actions workflow `.github/workflows/ios-ci.yml`
 
 - Triggers on `pull_request` to `main` and `push` to `main`.
-- `runs-on: macos-26`; least-privilege `permissions: contents: read`; a `concurrency` group cancels
+- `runs-on: xcode-27` (see §6); least-privilege `permissions: contents: read`; a `concurrency` group cancels
   superseded PR runs (never other refs).
-- Steps: **checkout** (full history for Sonar) → **select Xcode** (script, no third-party action) →
+- Steps: **checkout** (full history for Sonar) → **verify iOS SDK** (fail below the App Store minimum) →
   **Ruby/Bundler** → **SPM cache** → **SwiftLint** → **Build** (plain `xcodebuild build`, catches
   compile errors independently of the test run) → **`bundle exec fastlane test`** (unit tests +
   coverage) → **convert coverage** → **SonarQube Cloud scan**.
@@ -73,26 +73,37 @@ converter (`scripts/xccov-to-sonarqube-generic.sh`, removed) instead shelled out
 --file <name>` once per source file — several hundred separate process launches, slow enough on
 GitHub-hosted runners to make the `build-test` job exceed its timeout and get cancelled.
 
-### 6. Xcode selection — inline script, not a third-party action
+### 6. Xcode selection — by runner image label, guarded by an SDK check
 
-Rather than `maxim-lobanov/setup-xcode`, the workflow selects Xcode directly with a short `run:` script:
-it globs `/Applications/Xcode_26*.app` (the paths GitHub documents for its `macos-26` image, which ships
-multiple 26.x patches side by side, e.g. `Xcode_26.0.1.app` … `Xcode_26.6.app`), picks the highest via
-`sort -V`, and runs `xcode-select -s "$XCODE_APP/Contents/Developer"`. This removes a third-party
-dependency entirely (a stricter posture than SHA-pinning it) at the cost of a few lines of shell to
-maintain. Only the major version (`26`) is targeted, so the script automatically tracks the latest
-installed 26.x patch as the image is refreshed.
+The workflows use the Xcode that the pinned runner image selects by default. They do **not** run
+`xcode-select` or a third-party action such as `maxim-lobanov/setup-xcode`. (An earlier inline
+`xcode-select` script that globbed `/Applications/Xcode_26*.app` was removed in #42 because the image
+default was already correct.) The runner label is therefore the Xcode pin. It is a **deliberate,
+explicit pin**, never the floating `macos-latest` alias, so upgrades are a reviewed, visible change.
 
-**Runner and Xcode major re-pinned to the latest GA (2026-08-25): `macos-26` / Xcode 26.x, simulator
-device `iPhone 17`.** The pipeline initially pinned `macos-15` / Xcode 16.x to match the (lower) SDK the
-project happened to need at the time, but neither the runner nor the Xcode major is derived from any
-app-code setting — `project.pbxproj` has no enforced Xcode pin (only advisory `LastUpgradeCheck` /
-`LastSwiftUpdateCheck` metadata) and no `.xcode-version` file exists. The re-pin is **CI/tooling only**:
-it does **not** change `IPHONEOS_DEPLOYMENT_TARGET` (still 18.0/18.6), so the app's real minimum
-supported iOS version for end users is unaffected — Xcode 26 still builds against that deployment
-target. As before, this is a **deliberate, explicit pin** (`macos-26`, not the floating `macos-latest`
-alias) so upgrades remain a reviewed, visible change rather than something that happens silently under
-the workflow.
+**Amendment (2026-12-16): re-pinned from `macos-26` (Xcode 26.6, iOS 26.5 SDK) to `xcode-27`.**
+Starting April 2027, App Store Connect only accepts iOS apps built with the **iOS 27 SDK (Xcode 27) or
+later**. GitHub does not add Xcode 27 to `macos-26`: each macOS image supports only one Xcode major.
+Xcode 27 ships as the dedicated `xcode-27` image, generally available since 2026-11-23
+([actions/runner-images#15397](https://github.com/actions/runner-images/issues/15397)). Its macOS 27
+image has Xcode 27.0, 27.1 (default) and 27.2
+([image readme](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)).
+Every macOS job in `ios-ci.yml` and `ios-release.yml` uses it, including the release compile job and the
+stage jobs that re-sign and re-package the archive, so one toolchain builds and packages each binary.
+
+- **SDK guard.** `.github/workflows/scripts/verify-ios-sdk.sh` runs in CI and in the release compile job.
+  It fails the build when `xcrun --sdk iphoneos --show-sdk-version` is below 27, so an image or label
+  regression cannot silently produce a build App Store Connect would reject.
+- **Simulator** stays `iPhone 17`, which the Xcode 27 image ships. `verify-simulator.sh` still downloads
+  the runtime on demand.
+- **Fastlane** is already on the latest release (2.243.0), which has the Xcode 27 upload fixes. The IPA
+  `upload_to_testflight` calls now pass `app_platform: "ios"` explicitly, to work around
+  [fastlane/fastlane#30850](https://github.com/fastlane/fastlane/issues/30850): on Xcode 27, platform
+  detection can hand `altool` an empty `-t`.
+- `ruby/setup-ruby` needs no change. Its macOS Ruby builds run on any arm64 macOS from version 13 up.
+- This is a **CI/tooling-only** change. `IPHONEOS_DEPLOYMENT_TARGET` is unchanged, so the app's minimum
+  supported iOS version for end users is unaffected. Developers should move their local Xcode to 27 to
+  match.
 
 ## Consequences
 
@@ -102,9 +113,11 @@ the workflow.
 - **Follow-up required: re-pin Actions to full commit SHAs.** The version-tag pinning above is a
   known, deliberate, time-boxed POC deviation from the DEFRA supply-chain standard, not a
   permanent decision — track it to closure before this pipeline gates real merges/releases.
-- The Xcode major-only pin trades exact-patch reproducibility for resilience to image refreshes.
+- The image-default Xcode trades exact-patch reproducibility for resilience to image refreshes; the SDK guard
+  enforces the App Store floor regardless.
 - SwiftLint's first run may surface violations to fix or explicitly silence.
 - The runner/Xcode/simulator pins will need periodic, deliberate bumps as GitHub deprecates older GA
-  images (currently supports the latest 2 GA images) — a visible maintenance task, not a silent one.
+  images and as Apple raises the App Store SDK minimum (bump the runner label and `MIN_IOS_SDK_MAJOR`
+  together) — a visible maintenance task, not a silent one.
 - Out of scope here and tracked separately: release pipeline + signing, gated Environments/approvals,
   versioning model, CodeQL + Dependabot, and the configuration-strategy / bundle-ID ADRs.

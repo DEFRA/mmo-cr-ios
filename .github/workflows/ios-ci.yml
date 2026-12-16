@@ -26,7 +26,7 @@ concurrency:
 jobs:
   build-test:
     name: Build, test & analyse
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -41,6 +41,9 @@ jobs:
 
       - name: Verify the app version comes from version.properties
         run: bash .github/workflows/scripts/verify-app-version.sh
+
+      - name: Verify iOS SDK
+        run: bash .github/workflows/scripts/verify-ios-sdk.sh
 
       - name: Verify iOS Simulator
         run: bash .github/workflows/scripts/verify-simulator.sh

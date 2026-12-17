@@ -91,7 +91,7 @@ struct LandingStorageSpeciesView: View {
                 TextInputField(
                     label: languageStore.localized("catchRecord.landingStorageSpecies.weight"),
                     isRequired: false,
-                    keyboardType: .decimalPad,
+                    keyboardType: SpeciesWeightValidation.keyboardType(for: species.weightPrecision),
                     text: Binding(
                         get: { viewModel.weightEntries[species.id] ?? "" },
                         set: { viewModel.weightEntries[species.id] = $0 }

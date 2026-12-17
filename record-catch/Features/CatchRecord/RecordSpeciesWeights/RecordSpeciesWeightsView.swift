@@ -125,7 +125,7 @@ struct RecordSpeciesWeightsView: View {
             TextInputField(
                 label: languageStore.localized("catchRecord.species.weight.above"),
                 isRequired: false,
-                keyboardType: .decimalPad,
+                keyboardType: SpeciesWeightValidation.keyboardType(for: species.weightPrecision),
                 text: Binding(
                     get: { viewModel.aboveEntries[species.id] ?? "" },
                     set: { viewModel.aboveEntries[species.id] = $0 }
@@ -139,7 +139,7 @@ struct RecordSpeciesWeightsView: View {
                 TextInputField(
                     label: languageStore.localized("catchRecord.species.weight.below"),
                     isRequired: false,
-                    keyboardType: .decimalPad,
+                    keyboardType: SpeciesWeightValidation.keyboardType(for: species.weightPrecision),
                     text: Binding(
                         get: { viewModel.belowEntries[species.id] ?? "" },
                         set: { viewModel.belowEntries[species.id] = $0 }
@@ -165,7 +165,7 @@ struct RecordSpeciesWeightsView: View {
                 TextInputField(
                     label: languageStore.localized("catchRecord.species.weight.discarded"),
                     isRequired: false,
-                    keyboardType: .decimalPad,
+                    keyboardType: SpeciesWeightValidation.keyboardType(for: species.weightPrecision),
                     text: Binding(
                         get: { viewModel.discardedEntries[species.id] ?? "" },
                         set: { viewModel.discardedEntries[species.id] = $0 }

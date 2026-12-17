@@ -120,4 +120,43 @@ final class SubmissionsTableTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }
+
+    // MARK: - SubmissionRow.isDateNotEntered (bug fix: a meaningful link label instead of a bare
+    // dash for the Trip end date column — see `RecordsRepository.swift`'s `RecordsMerging`
+    // doc comments and WCAG 2.2 AA 2.4.4 "Link Purpose")
+
+    func testSubmissionRow_isDateNotEntered_defaultsToFalse_whenNotSpecified() {
+        let row = record_catch.SubmissionRow(
+            dateText: "20 Nov 2020",
+            vesselName: "ACHILLES",
+            status: .submitted,
+            createdBy: "J.Smith"
+        )
+        XCTAssertFalse(row.isDateNotEntered)
+    }
+
+    func testSubmissionRow_isDateNotEntered_isExcludedFromEqualityAndHashing_likeSortDateAndLocalID() {
+        let withDateEntered = record_catch.SubmissionRow(
+            dateText: "20 Nov 2020", vesselName: "ACHILLES", status: .submitted, createdBy: "J.Smith", isDateNotEntered: false
+        )
+        let withDateNotEntered = record_catch.SubmissionRow(
+            dateText: "20 Nov 2020", vesselName: "ACHILLES", status: .submitted, createdBy: "J.Smith", isDateNotEntered: true
+        )
+        // Content-based equality intentionally ignores isDateNotEntered (like sortDate/localID),
+        // mirroring every other field excluded from `==`/`hash(into:)`.
+        XCTAssertEqual(withDateEntered, withDateNotEntered)
+        XCTAssertEqual(withDateEntered.hashValue, withDateNotEntered.hashValue)
+    }
+
+    func testLocalizableCatalog_hasDistinctEnglishAndWelshTranslations_forDateNotEnteredLabel() {
+        let store = AppLanguageStore(defaults: makeDefaults())
+        let english = store.localized("home.table.row.dateNotEntered")
+        store.toggle() // Welsh
+        let welsh = store.localized("home.table.row.dateNotEntered")
+
+        XCTAssertNotEqual(english, "home.table.row.dateNotEntered", "Missing English translation")
+        XCTAssertNotEqual(welsh, "home.table.row.dateNotEntered", "Missing Welsh translation")
+        XCTAssertNotEqual(english, welsh)
+        XCTAssertEqual(english, "Not entered")
+    }
 }

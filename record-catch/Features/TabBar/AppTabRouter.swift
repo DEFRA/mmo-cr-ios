@@ -2,8 +2,9 @@
 //  AppTabRouter.swift
 //  record-catch
 //
-//  Tab-selection model for the root `TabView` (see ADR-0006). Deliberately free of any View
-//  types so it stays trivially unit-testable and can be seeded from launch arguments.
+//  Tab-selection model for the root `TabView` (see ADR-0006, amended 2026-12 for the "Home tab
+//  always returns Home" behaviour). Deliberately free of any View types so it stays trivially
+//  unit-testable and can be seeded from launch arguments.
 //
 
 import Foundation
@@ -26,7 +27,25 @@ final class AppTabRouter {
 
     var selection: AppTab
 
+    /// Incremented every time the user taps the Home tab bar item -- whether switching to it from
+    /// another tab, or re-tapping it while it is already selected (ADR-0006 amendment: "the Home
+    /// tab always goes to the Home screen").
+    ///
+    /// A plain `selection` change is not enough to drive this: SwiftUI's `onChange(of:)` only
+    /// fires when the observed value actually changes, so re-tapping the already-selected Home
+    /// tab (`selection` staying `.home`) would otherwise be silently ignored. `CatchRecordHostView`
+    /// observes this token (not `selection`) to decide when to pop its journey stack back to Home.
+    private(set) var homeTabTapToken = 0
+
     init(selection: AppTab = .home) {
         self.selection = selection
+    }
+
+    /// Selects the Home tab, always signalling "return to Home" via `homeTabTapToken` -- call this
+    /// from the Home tab bar item's tap, in place of assigning `selection` directly, so every tap
+    /// (not just a tab *change*) is observable.
+    func selectHome() {
+        selection = .home
+        homeTabTapToken += 1
     }
 }

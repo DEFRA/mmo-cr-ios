@@ -129,6 +129,77 @@ final class SignInUITests: XCTestCase {
     }
 
     @MainActor
+    func test_signInAfterSignOut_alwaysReturnsToHomeTab() {
+        // Regression guard: `tabRouter.selection` is owned by `RecordCatchApp` and previously
+        // persisted across a sign-out/sign-in cycle within the same app session, so a user who
+        // signed out from the Settings tab and signed back in landed on Settings instead of
+        // Home — even though `sessionCoordinator.phase` had correctly reached `.home`. Every
+        // arrival at Home must now reset the selected tab (see `RecordCatchApp`'s
+        // `.onChange(of: sessionCoordinator.phase)`).
+        let app = XCUIApplication()
+        app.launchArguments += ["-uiTestResetLanguage", "-uiTestAuthStub"]
+        app.forwardReferenceDataAPIToken()
+        app.launch()
+
+        // Mirrors `test_signInButton_navigatesToHome_withFilledForm`'s teardown: this test signs
+        // in twice, so scrub the real Keychain-backed session afterwards (see that test's doc
+        // comment for why).
+        addTeardownBlock {
+            let cleanupApp = XCUIApplication()
+            cleanupApp.launchArguments += ["-uiTestResetSession"]
+            cleanupApp.launch()
+        }
+
+        signIn(app, email: "skipper@example.com", password: "TestPassword123")
+        XCTAssertTrue(
+            element(app, ID.homeCreateRecord).waitForExistence(timeout: 5),
+            "Sign in should land on the Home tab"
+        )
+
+        // Switch to Settings and sign out.
+        app.tabBars.buttons["Your settings"].tap()
+        let signOutLink = element(app, "Settings.link.signOut")
+        XCTAssertTrue(signOutLink.waitForExistence(timeout: 5))
+        signOutLink.tap()
+
+        let confirm = element(app, "Settings.signOutConfirm.confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+
+        XCTAssertTrue(
+            app.staticTexts[ID.heading].waitForExistence(timeout: 5),
+            "Confirming sign out should return to the Sign In screen"
+        )
+
+        // Sign back in and assert Home — not Settings — is showing.
+        signIn(app, email: "skipper@example.com", password: "TestPassword123")
+
+        XCTAssertTrue(
+            element(app, ID.homeCreateRecord).waitForExistence(timeout: 5),
+            "Signing back in should always land on the Home tab, never wherever the tab bar was left"
+        )
+        XCTAssertFalse(
+            app.staticTexts["Your settings"].exists,
+            "Signing back in should not leave the Settings tab selected"
+        )
+    }
+
+    /// Fills and submits the Sign In form.
+    private func signIn(_ app: XCUIApplication, email: String, password: String) {
+        let emailField = app.textFields.firstMatch
+        XCTAssertTrue(emailField.waitForExistence(timeout: 5))
+        emailField.tap()
+        emailField.typeText(email)
+
+        let passwordField = app.secureTextFields[ID.secureInput]
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 5))
+        passwordField.tap()
+        passwordField.typeText(password)
+
+        app.buttons[ID.signIn].tap()
+    }
+
+    @MainActor
     func test_forgottenPasswordLink_opensPasswordResetJourney() {
         // "Forgotten your password?" now opens the self-service reset journey (ADR-0027,
         // supersedes ADR-0022 §8's inert link) — see `ForgottenPasswordUITests` for full coverage

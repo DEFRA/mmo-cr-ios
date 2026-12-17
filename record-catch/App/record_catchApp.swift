@@ -181,6 +181,11 @@ struct RecordCatchApp: App {
                     // in), so a record queued in a previous session gets another chance to send
                     // without waiting for a connectivity-restored/foreground edge.
                     guard newPhase == .home else { return }
+                    // Every arrival at Home (cold launch already signed in, a fresh sign-in, or an
+                    // app-lock unlock) must land on the Home tab -- `tabRouter.selection`
+                    // otherwise persists whatever tab was selected before a sign-out, which would
+                    // silently leave a freshly-signed-in user on e.g. the Settings tab instead.
+                    tabRouter.selection = .home
                     Task { await catchRecordSubmissionCoordinator.flushPending() }
                 }
         }

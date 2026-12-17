@@ -113,7 +113,7 @@ struct RecordSpeciesWeightsView: View {
 
             if viewModel.isSelected(species.id) {
                 weightFields(for: species, idKey: idKey)
-                    .padding(.leading, AppSpacing.medium)
+                    .revealedQuestionStyle()
             }
         }
     }

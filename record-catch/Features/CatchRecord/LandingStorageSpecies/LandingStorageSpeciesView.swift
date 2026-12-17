@@ -100,7 +100,7 @@ struct LandingStorageSpeciesView: View {
                     errorMessage: error.map(languageStore.localized)
                 )
                 .accessibilityIdentifier("\(identifierPrefix).weight.\(idKey)")
-                .padding(.leading, AppSpacing.medium)
+                .revealedQuestionStyle()
             }
         }
     }

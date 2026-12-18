@@ -55,12 +55,6 @@ struct CatchLocationView: View {
             content
                 .environment(\.locale, languageStore.language.locale)
         }
-        // Tapping a subrectangle submits and routes on immediately (see
-        // `CatchLocationViewModel.submit()`) — there is no separate "Save and continue" button.
-        .onChange(of: viewModel.selectedArea) { _, newValue in
-            guard newValue != nil else { return }
-            viewModel.submit()
-        }
     }
 
     @ViewBuilder
@@ -98,6 +92,17 @@ struct CatchLocationView: View {
                 set: { newValue in
                     selectedSubrectangle = newValue
                     viewModel.selectedArea = newValue?.subCode
+                    // Tapping a subrectangle submits and routes on immediately (see
+                    // `CatchLocationViewModel.submit()`) — there is no separate "Save and
+                    // continue" button. Submitting is driven directly from this tap callback,
+                    // NOT from `.onChange(of: viewModel.selectedArea)`: `onChange` only fires when
+                    // the value actually *changes*, so when an area is already pre-filled (e.g.
+                    // resuming/editing a draft — see `CatchLocationViewModel.init`), re-tapping
+                    // that SAME, already-selected rectangle would otherwise silently do nothing,
+                    // leaving the user with no way to confirm it and move on.
+                    if newValue != nil {
+                        viewModel.submit()
+                    }
                 }
             )
         )

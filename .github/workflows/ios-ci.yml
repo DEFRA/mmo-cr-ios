@@ -122,6 +122,17 @@ jobs:
         timeout-minutes: 90
         shell: bash
         run: |
+          # GitHub Actions invokes `shell: bash` steps as `bash --noprofile --norc -eo pipefail {0}`,
+          # so errexit (-e) is already active here even though we only add -u below — any unguarded
+          # non-zero/signal-exit from here on aborts the whole script immediately. That bit us for
+          # real (2026-12-18): on the happy path, `kill "${watchdog_pid}"` correctly SIGTERMs our own
+          # still-sleeping watchdog subshell, but the following `wait "${watchdog_pid}"` then reports
+          # exit 143 (terminated by the signal we ourselves just sent) — and because that bare `wait`
+          # wasn't guarded, errexit killed the entire script with that same 143 right before it could
+          # reach `exit 0`, turning a fully green test run (1949/1949 passed) into a reported failure.
+          # Every intentional "clean up a background job we just told to stop" command below is
+          # therefore explicitly guarded with `|| true` so its expected non-zero/signal exit status
+          # can never trip errexit.
           set -uo pipefail
 
           readonly LOG_FILE="fastlane_test_attempt.log"
@@ -145,7 +156,7 @@ jobs:
             # test`), not $! (which bash sets to the last stage, `tee`). Killing `-"${pipeline_pid}"`
             # would therefore target a non-existent/wrong group and silently do nothing — resolve the
             # real pgid explicitly so a kill actually reaches every process in the job.
-            pgid=$(ps -o pgid= -p "${pipeline_pid}" 2>/dev/null | tr -d ' ')
+            pgid=$(ps -o pgid= -p "${pipeline_pid}" 2>/dev/null | tr -d ' ') || true
 
             (
               last_size=0
@@ -176,11 +187,17 @@ jobs:
             ) &
             watchdog_pid=$!
 
-            wait "${pipeline_pid}"
-            status=$?
+            # Guard against errexit the same way: `wait` returns the waited process's own exit
+            # status as ITS exit status, so an unguarded bare `wait` here would abort the whole
+            # script via errexit the instant a kill or a real test failure gives it a non-zero
+            # status — before we ever reach the retry/fail-fast logic below. `|| status=$?` is the
+            # standard idiom: it's an OR-list (exempt from errexit regardless of the left side's
+            # exit value) and still captures wait's real exit code into `status`.
+            status=0
+            wait "${pipeline_pid}" || status=$?
 
-            kill "${watchdog_pid}" 2>/dev/null
-            wait "${watchdog_pid}" 2>/dev/null
+            kill "${watchdog_pid}" 2>/dev/null || true
+            wait "${watchdog_pid}" 2>/dev/null || true
             echo "::endgroup::"
 
             if [ "${status}" -eq 0 ]; then

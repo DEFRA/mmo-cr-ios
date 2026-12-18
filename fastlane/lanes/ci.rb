@@ -42,11 +42,19 @@ platform :ios do
       #
       # Even at worker-count 2 the starved-clone failure above is still possible under enough
       # contention — it's an infra-timing artefact, not a defect in whichever test happens to be
-      # running at the time (e.g. the unrelated `ViewTemplateRenderingTests` single-test failure
-      # seen in CI, which does not reproduce locally or in isolation). `-retry-tests-on-failure`
-      # re-runs only the tests that failed, in a fresh process
-      # (`-test-repetition-relaunch-enabled YES`) so a one-off starved run doesn't fail the whole
-      # job; a genuinely broken test still fails every retry and keeps failing the build.
+      # running at the time. Occasionally the contention is bad enough that the post-timeout relaunch
+      # (`-test-repetition-relaunch-enabled YES`) itself stalls waiting on a Simulator boot/shutdown XPC
+      # call that never completes (seen 2026-12-18: ReferenceDataEndpointTests hit the 60s
+      # `-default-test-execution-time-allowance` and xcodebuild then produced no further output). That
+      # outer hang — not the worker count — is handled one level up, by the retry-with-watchdog loop
+      # around this lane's invocation in ios-ci.yml's "Run unit tests with coverage" step, which kills
+      # and retries a wedged `fastlane test` process rather than waiting on it indefinitely. Keep
+      # worker-count at 2 here for throughput; don't drop it to 1 to "fix" hangs — that trades a rare,
+      # now-handled infra hang for making every single run slower.
+      #
+      # `-retry-tests-on-failure` re-runs only the tests that failed, in a fresh process
+      # (`-test-repetition-relaunch-enabled YES`), so a one-off starved run doesn't fail the whole job;
+      # a genuinely broken test still fails every retry and keeps failing the build.
       xcargs: "-test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 -parallel-testing-worker-count 2 -retry-tests-on-failure -test-iterations 3 -test-repetition-relaunch-enabled YES"
     )
   end

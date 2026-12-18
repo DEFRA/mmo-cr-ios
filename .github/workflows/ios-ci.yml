@@ -27,8 +27,11 @@ jobs:
   build-test:
     name: Build, test & analyse
     runs-on: xcode-27
-    # Xcode 27 runs take about 40 min, so this leaves room for one stalled simulator launch without hiding a hang.
-    timeout-minutes: 60
+    # Xcode 27 runs take about 40 min. Raised from 60 (2026-12-18) to give headroom for the
+    # watchdog-retry in the "Run unit tests with coverage" step below to actually complete a retry
+    # after a wedged-Simulator hang, rather than being cut off by the job timeout before it can.
+    # Normal runs are unaffected — this only matters in the rare case a hang occurs at all.
+    timeout-minutes: 80
     permissions:
       contents: read
       pull-requests: read
@@ -97,7 +100,75 @@ jobs:
         run: bundle exec fastlane build
 
       - name: Run unit tests with coverage (Fastlane)
-        run: bundle exec fastlane test
+        # Normal runs finish in ~20-30 min at full Simulator-worker parallelism (kept at 2 in
+        # fastlane/lanes/ci.rb for speed — we deliberately do NOT drop that to fix hangs, since
+        # serialising would slow down every run just to cover a rare infra fault). GitHub's `xcode-27`
+        # runner is only 3-core/7GB, so Simulator clone contention occasionally wedges a Simulator
+        # boot/shutdown XPC call badly enough that xcodebuild's own timeout/relaunch recovery
+        # (`-test-timeouts-enabled`, `-test-repetition-relaunch-enabled` in ci.rb) stalls forever
+        # instead of returning (seen 2026-12-18: a trivial synchronous test hit its 60s per-test
+        # timeout, then the whole job sat with no further output). A hang like that is infra, not a
+        # real test failure, so the fix is to retry it — not to fail it and not to slow every run down.
+        #
+        # The watchdog below bounds each attempt to PER_ATTEMPT_TIMEOUT_SECS. If `fastlane test` is
+        # still running past that, its whole process group is killed, the Simulator state is reset,
+        # and it's retried once in a fresh process. A genuine test failure (xcodebuild's own
+        # `-retry-tests-on-failure` already retried it internally and it still failed) returns a
+        # normal non-zero exit and is NOT retried here — this only catches a wedged/killed process.
+        timeout-minutes: 57
+        shell: bash
+        run: |
+          set -uo pipefail
+
+          readonly PER_ATTEMPT_TIMEOUT_SECS=1500  # 25 min — comfortably above a normal ~20-30 min run
+          readonly MAX_ATTEMPTS=2
+
+          attempt=1
+          while :; do
+            echo "::group::fastlane test — attempt ${attempt}/${MAX_ATTEMPTS}"
+
+            set -m  # job control: the backgrounded command gets its own process group
+            bundle exec fastlane test &
+            cmd_pid=$!
+            set +m
+
+            (
+              sleep "${PER_ATTEMPT_TIMEOUT_SECS}"
+              if kill -0 "${cmd_pid}" 2>/dev/null; then
+                echo "::warning ::fastlane test exceeded ${PER_ATTEMPT_TIMEOUT_SECS}s on attempt ${attempt}/${MAX_ATTEMPTS} — this looks like a wedged Simulator, not a test failure. Killing its process group and retrying."
+                kill -9 -- -"${cmd_pid}" 2>/dev/null || kill -9 "${cmd_pid}" 2>/dev/null
+              fi
+            ) &
+            watchdog_pid=$!
+
+            wait "${cmd_pid}"
+            status=$?
+
+            kill "${watchdog_pid}" 2>/dev/null
+            wait "${watchdog_pid}" 2>/dev/null
+            echo "::endgroup::"
+
+            if [ "${status}" -eq 0 ]; then
+              exit 0
+            fi
+
+            if [ "${status}" -eq 137 ]; then
+              # Killed by our watchdog (SIGKILL) — an infra hang, not a real test failure.
+              if [ "${attempt}" -ge "${MAX_ATTEMPTS}" ]; then
+                echo "::error ::fastlane test hung and was killed on attempt ${attempt}/${MAX_ATTEMPTS} — giving up after ${MAX_ATTEMPTS} attempts."
+                exit "${status}"
+              fi
+              echo "Resetting Simulator state before retrying..."
+              xcrun simctl shutdown all || true
+              xcrun simctl erase all || true
+              attempt=$((attempt + 1))
+              continue
+            fi
+
+            # A real test failure — already retried internally by -retry-tests-on-failure. Fail fast
+            # rather than masking it with an outer retry.
+            exit "${status}"
+          done
 
       - name: Convert coverage to SonarQube generic format
         timeout-minutes: 3

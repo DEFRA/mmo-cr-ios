@@ -48,4 +48,15 @@ final class AppTabRouter {
         selection = .home
         homeTabTapToken += 1
     }
+
+    /// Resets `selection` to `.home` without incrementing `homeTabTapToken` -- call this when the
+    /// app itself navigates to Home programmatically (e.g. `RecordCatchApp`'s arrival at the
+    /// signed-in Home phase: cold launch already signed in, a fresh sign-in, or an app-lock
+    /// unlock), as opposed to the user tapping the Home tab bar item (`selectHome()` above), which
+    /// also drives the "re-tap scrolls to top" signal via `homeTabTapToken`. Without this, a
+    /// freshly-signed-in user could silently land on whatever tab was selected before a previous
+    /// sign-out (e.g. Settings) instead of Home.
+    func resetToHome() {
+        selection = .home
+    }
 }

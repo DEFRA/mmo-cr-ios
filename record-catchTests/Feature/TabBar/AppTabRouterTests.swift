@@ -81,4 +81,32 @@ final class AppTabRouterTests: XCTestCase {
         XCTAssertEqual(sut.selection, .home)
         XCTAssertEqual(sut.homeTabTapToken, 1)
     }
+
+    // MARK: - resetToHome (programmatic arrival at Home -- see RecordCatchApp's
+    // `.onChange(of: sessionCoordinator.phase)` handler)
+
+    func test_resetToHome_setsSelectionToHome_fromAnotherTab() {
+        let sut = AppTabRouter(selection: .settings)
+
+        sut.resetToHome()
+
+        XCTAssertEqual(sut.selection, .home)
+    }
+
+    func test_resetToHome_doesNotIncrementHomeTabTapToken() {
+        let sut = AppTabRouter(selection: .notifications)
+
+        sut.resetToHome()
+
+        XCTAssertEqual(sut.homeTabTapToken, 0)
+    }
+
+    func test_resetToHome_calledWhileAlreadyOnHome_leavesSelectionAndTokenUnchanged() {
+        let sut = AppTabRouter(selection: .home)
+
+        sut.resetToHome()
+
+        XCTAssertEqual(sut.selection, .home)
+        XCTAssertEqual(sut.homeTabTapToken, 0)
+    }
 }

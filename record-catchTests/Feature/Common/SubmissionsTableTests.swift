@@ -159,4 +159,51 @@ final class SubmissionsTableTests: XCTestCase {
         XCTAssertNotEqual(english, welsh)
         XCTAssertEqual(english, "Not entered")
     }
+
+    // MARK: - SubmissionTableRow rendering (dateLinkText -- see `isDateNotEntered`'s doc comment
+    // above): renders the private row view via the public `SubmissionsTable` so both branches of
+    // its `dateLinkText` computed property actually execute under test (ViewRenderingHarness,
+    // ADR-0016 §5), since `SubmissionTableRow` itself is `private` to this file.
+
+    func test_render_row_whenDateIsEntered_usesRowDateText() {
+        let row = record_catch.SubmissionRow(
+            dateText: "20 Nov 2020",
+            vesselName: "ACHILLES",
+            status: .submitted,
+            createdBy: "J.Smith",
+            isDateNotEntered: false
+        )
+
+        ViewRenderingHarness.render(
+            record_catch.SubmissionsTable(
+                rows: [row],
+                headerEndDate: "Trip end date",
+                headerVessel: "Vessel",
+                headerStatus: "Status",
+                headerCreatedBy: "Created by"
+            )
+            .environment(record_catch.AppLanguageStore.preview)
+        )
+    }
+
+    func test_render_row_whenDateIsNotEntered_usesLocalizedNotEnteredLabel() {
+        let row = record_catch.SubmissionRow(
+            dateText: "—",
+            vesselName: "ACHILLES",
+            status: .unsent,
+            createdBy: "J.Smith",
+            isDateNotEntered: true
+        )
+
+        ViewRenderingHarness.render(
+            record_catch.SubmissionsTable(
+                rows: [row],
+                headerEndDate: "Trip end date",
+                headerVessel: "Vessel",
+                headerStatus: "Status",
+                headerCreatedBy: "Created by"
+            )
+            .environment(record_catch.AppLanguageStore.preview)
+        )
+    }
 }

@@ -103,45 +103,80 @@ jobs:
         # Normal runs finish in ~20-30 min at full Simulator-worker parallelism (kept at 2 in
         # fastlane/lanes/ci.rb for speed — we deliberately do NOT drop that to fix hangs, since
         # serialising would slow down every run just to cover a rare infra fault). GitHub's `xcode-27`
-        # runner is only 3-core/7GB, so Simulator clone contention occasionally wedges a Simulator
-        # boot/shutdown XPC call badly enough that xcodebuild's own timeout/relaunch recovery
-        # (`-test-timeouts-enabled`, `-test-repetition-relaunch-enabled` in ci.rb) stalls forever
-        # instead of returning (seen 2026-12-18: a trivial synchronous test hit its 60s per-test
-        # timeout, then the whole job sat with no further output). A hang like that is infra, not a
-        # real test failure, so the fix is to retry it — not to fail it and not to slow every run down.
+        # runner is only 3-core/7GB, so a second Simulator clone occasionally fails outright — e.g.
+        # "unable to connect to com.apple.instruments.deviceservice.lockdown — timed out after 120
+        # seconds" (seen 2026-12-18) — and xcodebuild then stalls with zero further test output
+        # instead of failing or recovering on its own. That's an infra stall, not a real test failure
+        # or a slow test, so the fix is to detect "nothing is happening any more" and retry — not to
+        # fail it and not to slow every normal run down.
         #
-        # The watchdog below bounds each attempt to PER_ATTEMPT_TIMEOUT_SECS. If `fastlane test` is
-        # still running past that, its whole process group is killed, the Simulator state is reset,
-        # and it's retried once in a fresh process. A genuine test failure (xcodebuild's own
-        # `-retry-tests-on-failure` already retried it internally and it still failed) returns a
-        # normal non-zero exit and is NOT retried here — this only catches a wedged/killed process.
-        timeout-minutes: 57
+        # The watchdog below tails this attempt's own output and measures *silence*, not total wall
+        # time: every test in this suite reports in well under a few seconds, so STALL_THRESHOLD_SECS
+        # of zero new output is already abnormal and is treated as a wedged process. This reacts in
+        # minutes rather than waiting out a fixed worst-case timeout, and never fires at all during a
+        # normal, continuously-progressing run. ABSOLUTE_ATTEMPT_CAP_SECS is a dumb backstop in case
+        # output is trickling too slowly for the stall check to ever trigger. Either way, the whole
+        # process group is killed, Simulator state is reset, and it's retried once in a fresh process.
+        # A genuine test failure (xcodebuild's own `-retry-tests-on-failure` already retried it
+        # internally and it still failed) returns a normal non-zero exit and is NOT retried here.
+        timeout-minutes: 90
         shell: bash
         run: |
           set -uo pipefail
 
-          readonly PER_ATTEMPT_TIMEOUT_SECS=1500  # 25 min — comfortably above a normal ~20-30 min run
+          readonly LOG_FILE="fastlane_test_attempt.log"
+          readonly POLL_INTERVAL_SECS=15
+          readonly STALL_THRESHOLD_SECS=240     # 4 min of zero new output — every test here is sub-second
+          readonly ABSOLUTE_ATTEMPT_CAP_SECS=2400  # 40 min dumb backstop regardless of the stall check
           readonly MAX_ATTEMPTS=2
 
           attempt=1
           while :; do
             echo "::group::fastlane test — attempt ${attempt}/${MAX_ATTEMPTS}"
+            : > "${LOG_FILE}"
 
-            set -m  # job control: the backgrounded command gets its own process group
-            bundle exec fastlane test &
-            cmd_pid=$!
+            set -m  # job control: the backgrounded job gets its own process group
+            bundle exec fastlane test 2>&1 | tee "${LOG_FILE}" &
+            pipeline_pid=$!   # PID of the LAST pipeline stage (tee) — correct for `wait`/exit status,
+                               # but NOT the process group id (see pgid below).
             set +m
 
+            # The process group id equals the PID of the FIRST pipeline stage (`bundle exec fastlane
+            # test`), not $! (which bash sets to the last stage, `tee`). Killing `-"${pipeline_pid}"`
+            # would therefore target a non-existent/wrong group and silently do nothing — resolve the
+            # real pgid explicitly so a kill actually reaches every process in the job.
+            pgid=$(ps -o pgid= -p "${pipeline_pid}" 2>/dev/null | tr -d ' ')
+
             (
-              sleep "${PER_ATTEMPT_TIMEOUT_SECS}"
-              if kill -0 "${cmd_pid}" 2>/dev/null; then
-                echo "::warning ::fastlane test exceeded ${PER_ATTEMPT_TIMEOUT_SECS}s on attempt ${attempt}/${MAX_ATTEMPTS} — this looks like a wedged Simulator, not a test failure. Killing its process group and retrying."
-                kill -9 -- -"${cmd_pid}" 2>/dev/null || kill -9 "${cmd_pid}" 2>/dev/null
-              fi
+              last_size=0
+              stalled_for=0
+              elapsed=0
+              while kill -0 "${pipeline_pid}" 2>/dev/null; do
+                sleep "${POLL_INTERVAL_SECS}"
+                elapsed=$((elapsed + POLL_INTERVAL_SECS))
+                current_size=$(wc -c < "${LOG_FILE}" 2>/dev/null || echo 0)
+                if [ "${current_size}" -eq "${last_size}" ]; then
+                  stalled_for=$((stalled_for + POLL_INTERVAL_SECS))
+                else
+                  stalled_for=0
+                  last_size="${current_size}"
+                fi
+
+                if [ "${stalled_for}" -ge "${STALL_THRESHOLD_SECS}" ]; then
+                  echo "::warning ::fastlane test produced no new output for ${STALL_THRESHOLD_SECS}s on attempt ${attempt}/${MAX_ATTEMPTS} — this looks like a wedged Simulator, not a test failure. Killing its process group and retrying."
+                  kill -9 -- -"${pgid}" 2>/dev/null || kill -9 "${pipeline_pid}" 2>/dev/null
+                  break
+                fi
+                if [ "${elapsed}" -ge "${ABSOLUTE_ATTEMPT_CAP_SECS}" ]; then
+                  echo "::warning ::fastlane test exceeded the ${ABSOLUTE_ATTEMPT_CAP_SECS}s absolute cap on attempt ${attempt}/${MAX_ATTEMPTS} — killing its process group and retrying."
+                  kill -9 -- -"${pgid}" 2>/dev/null || kill -9 "${pipeline_pid}" 2>/dev/null
+                  break
+                fi
+              done
             ) &
             watchdog_pid=$!
 
-            wait "${cmd_pid}"
+            wait "${pipeline_pid}"
             status=$?
 
             kill "${watchdog_pid}" 2>/dev/null
@@ -153,9 +188,9 @@ jobs:
             fi
 
             if [ "${status}" -eq 137 ]; then
-              # Killed by our watchdog (SIGKILL) — an infra hang, not a real test failure.
+              # Killed by our watchdog (SIGKILL) — an infra stall, not a real test failure.
               if [ "${attempt}" -ge "${MAX_ATTEMPTS}" ]; then
-                echo "::error ::fastlane test hung and was killed on attempt ${attempt}/${MAX_ATTEMPTS} — giving up after ${MAX_ATTEMPTS} attempts."
+                echo "::error ::fastlane test stalled and was killed on attempt ${attempt}/${MAX_ATTEMPTS} — giving up after ${MAX_ATTEMPTS} attempts."
                 exit "${status}"
               fi
               echo "Resetting Simulator state before retrying..."

@@ -12,6 +12,10 @@ struct CatchRecordHostView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    /// The root `TabView`'s tab-selection model (see ADR-0006, amended 2026-12). Observed here
+    /// (not just consumed by `RootTabView`) so this journey can react to the user navigating away
+    /// from, or back to, the Home tab via the tab bar -- see the `onChange` handlers in `body`.
+    @Environment(AppTabRouter.self) private var tabRouter
     /// The app-wide submission queue (see ADR-0028), injected by `RecordCatchApp` via
     /// `.environment(\.catchRecordSubmissionQueue, ...)`. Read here (not inside
     /// `CheckYourAnswersView.init`, where `@Environment` is not yet connected) and passed down as
@@ -212,12 +216,13 @@ struct CatchRecordHostView: View {
         NavigationStack(path: Binding(get: { router.path }, set: { router.setPath($0) })) {
             HomeView(recordsProvider: recordsProvider)
                 .navigationDestination(for: CatchRecordRoute.self) { route in
-                    // Single DRY call site (see ADR-0006 §3): hides the root tab bar for every
-                    // pushed journey screen, current and future, without touching each of the
-                    // 20+ individual destination views. `HomeView` (the un-pushed stack root)
-                    // is unaffected, so the tab bar stays visible there.
+                    // ADR-0006 amendment (2026-12): the tab bar now stays visible for every
+                    // journey screen (previously hidden via a single
+                    // `.toolbar(.hidden, for: .tabBar)` call here) so the user can switch tabs
+                    // mid-journey; see the `homeTabTapToken`/`tabRouter.selection` `onChange`
+                    // handlers below for how "Home always returns Home" and draft persistence are
+                    // preserved despite the tab bar now being reachable from every screen.
                     destination(for: route)
-                        .toolbar(.hidden, for: .tabBar)
                 }
         }
         .environment(router)
@@ -256,6 +261,26 @@ struct CatchRecordHostView: View {
         // debounce interval elapses (BR-SUB-008/AC15 — "no saved data is lost").
         .onChange(of: scenePhase) { _, newPhase in
             guard newPhase != .active,
+                  CatchRecordRouter.shouldPersistDraft(path: router.path, vessel: draft.vessel) else { return }
+            autosaverInstance().flush(draft)
+        }
+        // "The Home tab always goes to the Home screen" (ADR-0006 amendment): every tap of the
+        // Home tab bar item -- including re-tapping it while already selected -- increments
+        // `homeTabTapToken` (see `AppTabRouter.selectHome()`), which a plain `tabRouter.selection`
+        // `onChange` would miss when the value doesn't actually change. Popping the journey's own
+        // `CatchRecordRouter` stack to root here (not `tabRouter`'s concern) returns to `HomeView`
+        // without discarding the in-progress draft, which has already been persisted by the
+        // handlers above/below.
+        .onChange(of: tabRouter.homeTabTapToken) { _, _ in
+            router.popToRoot()
+        }
+        // Flushes any pending debounced draft save the instant the user switches away from the
+        // Home tab mid-journey (tab bar is now reachable from every journey screen -- see the
+        // ADR-0006 amendment above), so an in-progress record is never lost and reappears as an
+        // Unsent/draft row on Home once the Home tab is reselected. Mirrors the `scenePhase`
+        // flush above, gated by the same `shouldPersistDraft` rule.
+        .onChange(of: tabRouter.selection) { _, newSelection in
+            guard newSelection != .home,
                   CatchRecordRouter.shouldPersistDraft(path: router.path, vessel: draft.vessel) else { return }
             autosaverInstance().flush(draft)
         }
@@ -481,6 +506,7 @@ struct CatchRecordHostView: View {
 #Preview("English") {
     CatchRecordHostView()
         .environment(AppLanguageStore.preview)
+        .environment(AppTabRouter())
 }
 
 #Preview("Welsh") {
@@ -490,10 +516,12 @@ struct CatchRecordHostView: View {
             store.language = .welsh
             return store
         }())
+        .environment(AppTabRouter())
 }
 
 #Preview("Max Dynamic Type") {
     CatchRecordHostView()
         .environment(AppLanguageStore.preview)
         .environment(\.dynamicTypeSize, .accessibility5)
+        .environment(AppTabRouter())
 }

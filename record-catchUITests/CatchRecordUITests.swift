@@ -99,8 +99,9 @@ final class CatchRecordUITests: XCTestCase {
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
 
-        // Back at Home: the new draft sorts first (most recently edited — see `RecordsMerging`),
-        // so it's the first row.
+        // Back at Home: the new draft has no trip end date yet, so it sorts in the undated tier
+        // ahead of every dated record (see `RecordsMerging.merge(draftRows:serverRows:)`) —
+        // it's the first row.
         let dateLink = element(app, "Home.table.row.0.date")
         XCTAssertTrue(dateLink.waitForExistence(timeout: 5))
         dateLink.tap()

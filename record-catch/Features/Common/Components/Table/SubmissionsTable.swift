@@ -16,9 +16,19 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
     /// local row for the same record (`RecordsMerging.merge(draftRows:serverRows:)`) — never
     /// rendered, and (like `localID`/`sortDate`) deliberately excluded from equality/hashing below.
     let serverID: String?
-    /// Used only for ordering the merged Home list newest-first (see `MergingRecordsRepository`);
-    /// never rendered and deliberately excluded from equality/hashing below.
+    /// Used only for ordering the merged Home list (see `RecordsMerging.merge(draftRows:
+    /// serverRows:)`); never rendered directly and deliberately excluded from equality/hashing
+    /// below. Dated rows sort newest trip-end-date first; see `isDateNotEntered` for how rows
+    /// missing a date are ordered relative to these.
     let sortDate: Date
+    /// `true` when the trip end date has not been entered yet (e.g. a draft saved before reaching
+    /// the trip-date journey screen), so `dateText` holds `RecordsMerging.placeholder` rather than
+    /// a real formatted date. `SubmissionTableRow` uses this to render a meaningful, localized link
+    /// label ("Not entered") instead of a bare dash — a dash alone is hard to read/announce and
+    /// fails WCAG 2.2 AA 2.4.4 "Link Purpose" — and `RecordsMerging.merge` uses it to group every
+    /// undated row together ahead of dated rows, rather than ordering by edit time alone.
+    /// Deliberately excluded from equality/hashing, consistent with `sortDate`/`localID` above.
+    let isDateNotEntered: Bool
 
     init(
         dateText: String,
@@ -27,7 +37,8 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
         createdBy: String,
         localID: UUID? = nil,
         serverID: String? = nil,
-        sortDate: Date = .distantPast
+        sortDate: Date = .distantPast,
+        isDateNotEntered: Bool = false
     ) {
         self.dateText = dateText
         self.vesselName = vesselName
@@ -36,6 +47,7 @@ nonisolated struct SubmissionRow: Identifiable, Equatable {
         self.localID = localID
         self.serverID = serverID
         self.sortDate = sortDate
+        self.isDateNotEntered = isDateNotEntered
     }
 
     /// Content-based equality: two rows with the same content are equal even if
@@ -238,10 +250,19 @@ private struct SubmissionTableRow: View {
     let viewSubmissionFormat: String
     let onDateTapped: () -> Void
 
+    @Environment(AppLanguageStore.self) private var languageStore
+
+    /// The link's visible/announced text: a real formatted trip end date, or a localized, meaningful
+    /// "Not entered" (never the bare `RecordsMerging.placeholder` dash — see `isDateNotEntered`'s
+    /// doc comment for why).
+    private var dateLinkText: String {
+        row.isDateNotEntered ? languageStore.localized("home.table.row.dateNotEntered") : row.dateText
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: AppSpacing.small) {
             Button(action: onDateTapped) {
-                Text(row.dateText)
+                Text(dateLinkText)
                     .font(AppTypography.bodySmall)
                     .foregroundStyle(AppColors.linkText)
                     .underline()
@@ -249,7 +270,7 @@ private struct SubmissionTableRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(format: viewSubmissionFormat, row.dateText))
+            .accessibilityLabel(String(format: viewSubmissionFormat, dateLinkText))
             .accessibilityIdentifier("Home.table.row.\(index).date")
 
             Text(row.vesselName)

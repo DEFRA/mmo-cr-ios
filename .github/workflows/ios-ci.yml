@@ -27,8 +27,11 @@ jobs:
   build-test:
     name: Build, test & analyse
     runs-on: xcode-27
-    # Xcode 27 runs take about 40 min, so this leaves room for one stalled simulator launch without hiding a hang.
-    timeout-minutes: 60
+    # Xcode 27 runs take about 40 min. Raised from 60 (2026-12-18) to give headroom for the
+    # watchdog-retry in the "Run unit tests with coverage" step below to actually complete a retry
+    # after a wedged-Simulator hang, rather than being cut off by the job timeout before it can.
+    # Normal runs are unaffected — this only matters in the rare case a hang occurs at all.
+    timeout-minutes: 80
     permissions:
       contents: read
       pull-requests: read
@@ -97,7 +100,127 @@ jobs:
         run: bundle exec fastlane build
 
       - name: Run unit tests with coverage (Fastlane)
-        run: bundle exec fastlane test
+        # Normal runs finish in ~20-30 min at full Simulator-worker parallelism (kept at 2 in
+        # fastlane/lanes/ci.rb for speed — we deliberately do NOT drop that to fix hangs, since
+        # serialising would slow down every run just to cover a rare infra fault). GitHub's `xcode-27`
+        # runner is only 3-core/7GB, so a second Simulator clone occasionally fails outright — e.g.
+        # "unable to connect to com.apple.instruments.deviceservice.lockdown — timed out after 120
+        # seconds" (seen 2026-12-18) — and xcodebuild then stalls with zero further test output
+        # instead of failing or recovering on its own. That's an infra stall, not a real test failure
+        # or a slow test, so the fix is to detect "nothing is happening any more" and retry — not to
+        # fail it and not to slow every normal run down.
+        #
+        # The watchdog below tails this attempt's own output and measures *silence*, not total wall
+        # time: every test in this suite reports in well under a few seconds, so STALL_THRESHOLD_SECS
+        # of zero new output is already abnormal and is treated as a wedged process. This reacts in
+        # minutes rather than waiting out a fixed worst-case timeout, and never fires at all during a
+        # normal, continuously-progressing run. ABSOLUTE_ATTEMPT_CAP_SECS is a dumb backstop in case
+        # output is trickling too slowly for the stall check to ever trigger. Either way, the whole
+        # process group is killed, Simulator state is reset, and it's retried once in a fresh process.
+        # A genuine test failure (xcodebuild's own `-retry-tests-on-failure` already retried it
+        # internally and it still failed) returns a normal non-zero exit and is NOT retried here.
+        timeout-minutes: 90
+        shell: bash
+        run: |
+          # GitHub Actions invokes `shell: bash` steps as `bash --noprofile --norc -eo pipefail {0}`,
+          # so errexit (-e) is already active here even though we only add -u below — any unguarded
+          # non-zero/signal-exit from here on aborts the whole script immediately. That bit us for
+          # real (2026-12-18): on the happy path, `kill "${watchdog_pid}"` correctly SIGTERMs our own
+          # still-sleeping watchdog subshell, but the following `wait "${watchdog_pid}"` then reports
+          # exit 143 (terminated by the signal we ourselves just sent) — and because that bare `wait`
+          # wasn't guarded, errexit killed the entire script with that same 143 right before it could
+          # reach `exit 0`, turning a fully green test run (1949/1949 passed) into a reported failure.
+          # Every intentional "clean up a background job we just told to stop" command below is
+          # therefore explicitly guarded with `|| true` so its expected non-zero/signal exit status
+          # can never trip errexit.
+          set -uo pipefail
+
+          readonly LOG_FILE="fastlane_test_attempt.log"
+          readonly POLL_INTERVAL_SECS=15
+          readonly STALL_THRESHOLD_SECS=240     # 4 min of zero new output — every test here is sub-second
+          readonly ABSOLUTE_ATTEMPT_CAP_SECS=2400  # 40 min dumb backstop regardless of the stall check
+          readonly MAX_ATTEMPTS=2
+
+          attempt=1
+          while :; do
+            echo "::group::fastlane test — attempt ${attempt}/${MAX_ATTEMPTS}"
+            : > "${LOG_FILE}"
+
+            set -m  # job control: the backgrounded job gets its own process group
+            bundle exec fastlane test 2>&1 | tee "${LOG_FILE}" &
+            pipeline_pid=$!   # PID of the LAST pipeline stage (tee) — correct for `wait`/exit status,
+                               # but NOT the process group id (see pgid below).
+            set +m
+
+            # The process group id equals the PID of the FIRST pipeline stage (`bundle exec fastlane
+            # test`), not $! (which bash sets to the last stage, `tee`). Killing `-"${pipeline_pid}"`
+            # would therefore target a non-existent/wrong group and silently do nothing — resolve the
+            # real pgid explicitly so a kill actually reaches every process in the job.
+            pgid=$(ps -o pgid= -p "${pipeline_pid}" 2>/dev/null | tr -d ' ') || true
+
+            (
+              last_size=0
+              stalled_for=0
+              elapsed=0
+              while kill -0 "${pipeline_pid}" 2>/dev/null; do
+                sleep "${POLL_INTERVAL_SECS}"
+                elapsed=$((elapsed + POLL_INTERVAL_SECS))
+                current_size=$(wc -c < "${LOG_FILE}" 2>/dev/null || echo 0)
+                if [ "${current_size}" -eq "${last_size}" ]; then
+                  stalled_for=$((stalled_for + POLL_INTERVAL_SECS))
+                else
+                  stalled_for=0
+                  last_size="${current_size}"
+                fi
+
+                if [ "${stalled_for}" -ge "${STALL_THRESHOLD_SECS}" ]; then
+                  echo "::warning ::fastlane test produced no new output for ${STALL_THRESHOLD_SECS}s on attempt ${attempt}/${MAX_ATTEMPTS} — this looks like a wedged Simulator, not a test failure. Killing its process group and retrying."
+                  kill -9 -- -"${pgid}" 2>/dev/null || kill -9 "${pipeline_pid}" 2>/dev/null
+                  break
+                fi
+                if [ "${elapsed}" -ge "${ABSOLUTE_ATTEMPT_CAP_SECS}" ]; then
+                  echo "::warning ::fastlane test exceeded the ${ABSOLUTE_ATTEMPT_CAP_SECS}s absolute cap on attempt ${attempt}/${MAX_ATTEMPTS} — killing its process group and retrying."
+                  kill -9 -- -"${pgid}" 2>/dev/null || kill -9 "${pipeline_pid}" 2>/dev/null
+                  break
+                fi
+              done
+            ) &
+            watchdog_pid=$!
+
+            # Guard against errexit the same way: `wait` returns the waited process's own exit
+            # status as ITS exit status, so an unguarded bare `wait` here would abort the whole
+            # script via errexit the instant a kill or a real test failure gives it a non-zero
+            # status — before we ever reach the retry/fail-fast logic below. `|| status=$?` is the
+            # standard idiom: it's an OR-list (exempt from errexit regardless of the left side's
+            # exit value) and still captures wait's real exit code into `status`.
+            status=0
+            wait "${pipeline_pid}" || status=$?
+
+            kill "${watchdog_pid}" 2>/dev/null || true
+            wait "${watchdog_pid}" 2>/dev/null || true
+            echo "::endgroup::"
+
+            if [ "${status}" -eq 0 ]; then
+              exit 0
+            fi
+
+            if [ "${status}" -eq 137 ]; then
+              # Killed by our watchdog (SIGKILL) — an infra stall, not a real test failure.
+              if [ "${attempt}" -ge "${MAX_ATTEMPTS}" ]; then
+                echo "::error ::fastlane test stalled and was killed on attempt ${attempt}/${MAX_ATTEMPTS} — giving up after ${MAX_ATTEMPTS} attempts."
+                exit "${status}"
+              fi
+              echo "Resetting Simulator state before retrying..."
+              xcrun simctl shutdown all || true
+              xcrun simctl erase all || true
+              attempt=$((attempt + 1))
+              continue
+            fi
+
+            # A real test failure — already retried internally by -retry-tests-on-failure. Fail fast
+            # rather than masking it with an outer retry.
+            exit "${status}"
+          done
 
       - name: Convert coverage to SonarQube generic format
         timeout-minutes: 3

@@ -92,6 +92,7 @@ struct CreateNewPasswordView: View {
                 label: languageStore.localized("passwordReset.newPassword.label"),
                 hint: languageStore.localized("passwordReset.newPassword.hint"),
                 isSecure: true,
+                isRequired: false,
                 secureTextContentType: .newPassword,
                 secureToggleStyle: toggleStyle,
                 labelColor: AppColors.textSecondary,
@@ -115,6 +116,7 @@ struct CreateNewPasswordView: View {
             TextInputField(
                 label: languageStore.localized("passwordReset.confirmPassword.label"),
                 isSecure: true,
+                isRequired: false,
                 secureTextContentType: .newPassword,
                 secureToggleStyle: toggleStyle,
                 labelColor: AppColors.textSecondary,

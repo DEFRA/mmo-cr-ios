@@ -86,6 +86,7 @@ struct EnterResetCodeView: View {
         VStack(alignment: .leading, spacing: AppSpacing.small) {
             TextInputField(
                 label: languageStore.localized("passwordReset.code.label"),
+                isRequired: false,
                 textInputAutocapitalization: .characters,
                 autocorrectionDisabled: true,
                 labelColor: AppColors.textSecondary,

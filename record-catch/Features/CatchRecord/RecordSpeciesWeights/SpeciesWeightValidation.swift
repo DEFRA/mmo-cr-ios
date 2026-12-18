@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Pure, static validation for a single species weight field (e.g. "weight above minimum size
 /// retained"), shared by `RecordSpeciesWeightsViewModel` and `LandingStorageSpeciesViewModel`.
@@ -18,6 +19,14 @@ nonisolated enum SpeciesWeightValidation {
     /// below-minimum, legally discarded, or the landing-storage species weight). Exceeding this
     /// is an error; exactly `maxWeightKg` is valid.
     static let maxWeightKg: Double = 10_000
+
+    /// The on-screen keyboard appropriate for entering a weight at `precision` — a plain numeric
+    /// keypad (no decimal point key) for `.wholeNumber` species, since any "." they type could
+    /// only ever be rejected by `parse`, or the decimal keypad for `.oneDecimalPlace` species.
+    /// Pure and static so the mapping is unit-testable without a hosted view.
+    static func keyboardType(for precision: WeightPrecision) -> UIKeyboardType {
+        precision == .wholeNumber ? .numberPad : .decimalPad
+    }
 
     /// Whether `raw` is present after trimming whitespace.
     private static func isBlank(_ raw: String) -> Bool {

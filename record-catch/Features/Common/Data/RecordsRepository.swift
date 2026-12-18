@@ -101,8 +101,13 @@ enum RecordsMerging {
         return formatter
     }()
 
-    /// Placeholder text shown for a draft field not yet captured (e.g. vessel/trip end date before
-    /// those journey screens are reached) — see ADR-0015.
+    /// Placeholder text shown for a draft field not yet captured (e.g. vessel before the vessel
+    /// journey screen is reached, or trip end date as the underlying fallback value) — see
+    /// ADR-0015. The Trip end date column's *link* label no longer reuses this bare dash directly:
+    /// a dash alone is hard to read/announce and fails WCAG 2.2 AA 2.4.4 "Link Purpose", so
+    /// `SubmissionTableRow` renders a localized "Not entered" instead whenever
+    /// `SubmissionRow.isDateNotEntered` is set (see the two `row(for:)` factories below). This
+    /// placeholder remains correct, unchanged, for the separate Vessel column.
     static let placeholder = "—"
     /// Placeholder "Created by" for every row on Home: there is no real multi-user visibility yet,
     /// and `listCatchRecords` is explicitly "the caller's own Catch Records" (owner-scoped per its
@@ -127,7 +132,8 @@ enum RecordsMerging {
             createdBy: localCreatedByPlaceholder,
             localID: status == .unsent ? summary.localID : nil,
             serverID: summary.serverID,
-            sortDate: summary.tripEndDate ?? summary.lastEditedAt
+            sortDate: summary.tripEndDate ?? summary.lastEditedAt,
+            isDateNotEntered: summary.tripEndDate == nil
         )
     }
 
@@ -146,23 +152,36 @@ enum RecordsMerging {
             status: CatchRecordStatusResolver.status(backendDisplayStatus: item.displayStatus),
             createdBy: localCreatedByPlaceholder,
             serverID: item.id,
-            sortDate: tripEndDate ?? item.updatedAt
+            sortDate: tripEndDate ?? item.updatedAt,
+            isDateNotEntered: tripEndDate == nil
         )
     }
 
-    /// Pure merge/ordering: every row, newest first by `sortDate` (see ADR-0015), with a server row
-    /// dropped whenever a local row already reports the same `serverID` — a record submitted from
-    /// *this* device is both a local row (which carries live queue state —
-    /// `CatchRecordStatusResolver`'s Complete/Pending/Amended signals) and, once the backend has
-    /// accepted it, a row in `listCatchRecords`'s own response; without this, it would render
-    /// twice (ADR-0015 "real server records" amendment — "no duplicate IDs shown").
+    /// Pure merge/ordering, with a server row dropped whenever a local row already reports the same
+    /// `serverID` — a record submitted from *this* device is both a local row (which carries live
+    /// queue state — `CatchRecordStatusResolver`'s Complete/Pending/Amended signals) and, once the
+    /// backend has accepted it, a row in `listCatchRecords`'s own response; without this, it would
+    /// render twice (ADR-0015 "real server records" amendment — "no duplicate IDs shown").
+    ///
+    /// Ordering is **tiered**, not a single sort by `sortDate`: every row missing a trip end date
+    /// (`isDateNotEntered`) sorts as a group *before* every dated row, newest-edited first within
+    /// that group, so an undated draft (which still needs the user's attention) is always
+    /// prominent at the top rather than its position depending on `lastEditedAt`/`updatedAt`
+    /// happening to be more recent than an older dated record. Dated rows then follow, newest
+    /// trip-end-date first, exactly as before.
     static func merge(draftRows: [SubmissionRow], serverRows: [SubmissionRow]) -> [SubmissionRow] {
         let localServerIDs = Set(draftRows.compactMap(\.serverID))
         let dedupedServerRows = serverRows.filter { row in
             guard let serverID = row.serverID else { return true }
             return !localServerIDs.contains(serverID)
         }
-        return (draftRows + dedupedServerRows).sorted { $0.sortDate > $1.sortDate }
+        return (draftRows + dedupedServerRows).sorted { lhs, rhs in
+            if lhs.isDateNotEntered != rhs.isDateNotEntered {
+                // Undated rows (true) always sort before dated rows (false).
+                return lhs.isDateNotEntered && !rhs.isDateNotEntered
+            }
+            return lhs.sortDate > rhs.sortDate
+        }
     }
 }
 

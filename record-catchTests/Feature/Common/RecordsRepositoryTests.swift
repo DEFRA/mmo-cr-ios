@@ -21,6 +21,39 @@ final class RecordsRepositoryTests: XCTestCase {
         XCTAssertTrue(RecordsMerging.merge(draftRows: [], serverRows: []).isEmpty)
     }
 
+    // MARK: - Tiered ordering for undated rows (bug fix: an undated draft must not jump above
+    // older *dated* records just because it was edited most recently — see
+    // `RecordsMerging.merge(draftRows:serverRows:)`'s doc comment).
+
+    func test_merge_sortsEveryUndatedRow_beforeEveryDatedRow_regardlessOfEditOrEntryOrder() {
+        let datedOld = record_catch.SubmissionRow(dateText: "1 Jan 2020", vesselName: "ACHILLES", status: .submitted, createdBy: "You", sortDate: now.addingTimeInterval(-1_000_000))
+        let datedNew = record_catch.SubmissionRow(dateText: "2 Jan 2026", vesselName: "ACHILLES", status: .unsent, createdBy: "You", sortDate: now)
+        // Undated row's sortDate (lastEditedAt) is *older* than both dated rows above — if the
+        // bug were still present, this would sort last, not first.
+        let undated = record_catch.SubmissionRow(
+            dateText: RecordsMerging.placeholder,
+            vesselName: "SEA SPRAY",
+            status: .unsent,
+            createdBy: "You",
+            sortDate: now.addingTimeInterval(-2_000_000),
+            isDateNotEntered: true
+        )
+
+        let merged = RecordsMerging.merge(draftRows: [datedOld, undated], serverRows: [datedNew])
+
+        XCTAssertEqual(merged.map(\.vesselName), ["SEA SPRAY", "ACHILLES", "ACHILLES"])
+        XCTAssertEqual(merged.map(\.dateText), [RecordsMerging.placeholder, "2 Jan 2026", "1 Jan 2020"])
+    }
+
+    func test_merge_ordersMultipleUndatedRows_newestEditedFirst_withinTheUndatedGroup() {
+        let olderUndated = record_catch.SubmissionRow(dateText: RecordsMerging.placeholder, vesselName: "OLDER", status: .unsent, createdBy: "You", sortDate: now.addingTimeInterval(-1_000), isDateNotEntered: true)
+        let newerUndated = record_catch.SubmissionRow(dateText: RecordsMerging.placeholder, vesselName: "NEWER", status: .unsent, createdBy: "You", sortDate: now, isDateNotEntered: true)
+
+        let merged = RecordsMerging.merge(draftRows: [olderUndated, newerUndated], serverRows: [])
+
+        XCTAssertEqual(merged.map(\.vesselName), ["NEWER", "OLDER"])
+    }
+
     // MARK: - Row factory (placeholders for uncaptured fields — ADR-0015 decision #6)
 
     func test_row_forSummaryWithEveryFieldCaptured_rendersRealValues() {
@@ -34,6 +67,7 @@ final class RecordsRepositoryTests: XCTestCase {
         XCTAssertEqual(row.dateText, "20 Nov 2020")
         XCTAssertEqual(row.status, .unsent)
         XCTAssertEqual(row.localID, localID)
+        XCTAssertFalse(row.isDateNotEntered)
     }
 
     func test_row_forSummaryWithNoCapturedFields_rendersPlaceholders() {
@@ -44,6 +78,10 @@ final class RecordsRepositoryTests: XCTestCase {
         XCTAssertEqual(row.vesselName, RecordsMerging.placeholder)
         XCTAssertEqual(row.dateText, RecordsMerging.placeholder)
         XCTAssertEqual(row.createdBy, RecordsMerging.localCreatedByPlaceholder)
+        // The Trip end date link must not render this bare dash directly (see
+        // `SubmissionTableRow.dateLinkText`) — `isDateNotEntered` is how the view layer knows to
+        // substitute a meaningful, localized "Not entered" label instead.
+        XCTAssertTrue(row.isDateNotEntered)
     }
 
     // A submitted local draft is retained (not deleted — see `CheckYourAnswersViewModel` and
@@ -159,6 +197,7 @@ final class RecordsRepositoryTests: XCTestCase {
         XCTAssertEqual(row.createdBy, RecordsMerging.localCreatedByPlaceholder)
         XCTAssertEqual(row.serverID, "server-1")
         XCTAssertNil(row.localID)
+        XCTAssertFalse(row.isDateNotEntered)
     }
 
     // AC5: the backend's own computed `displayStatus` already reflects Amended — trust it
@@ -178,6 +217,7 @@ final class RecordsRepositoryTests: XCTestCase {
 
         XCTAssertEqual(row.vesselName, RecordsMerging.placeholder)
         XCTAssertEqual(row.dateText, RecordsMerging.placeholder)
+        XCTAssertTrue(row.isDateNotEntered)
     }
 
     // "No duplicate IDs shown": a record submitted from *this* device is both a local row (with

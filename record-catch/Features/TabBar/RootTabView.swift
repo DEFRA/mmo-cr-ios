@@ -48,8 +48,7 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        @Bindable var tabRouter = tabRouter
-        TabView(selection: $tabRouter.selection) {
+        TabView(selection: homeAwareTabSelection) {
             CatchRecordHostView(recordsProvider: homeRecordsProvider)
                 .tabItem {
                     Label(languageStore.localized("tabBar.home"), systemImage: tabRouter.selection == .home ? "house.fill" : "house")
@@ -77,6 +76,25 @@ struct RootTabView: View {
         .onAppear {
             configureTabBarAppearance()
         }
+    }
+
+    /// Binding for `TabView(selection:)` that routes every selection of the Home tab through
+    /// `AppTabRouter.selectHome()` instead of a plain assignment (ADR-0006 amendment: "the Home
+    /// tab always goes to the Home screen"). `TabView` calls this binding's setter whenever the
+    /// user taps a tab bar item -- including re-tapping the already-selected Home tab, where a
+    /// plain `@Bindable var tabRouter; $tabRouter.selection` binding would assign `.home` to
+    /// `.home` and never be observable by `CatchRecordHostView`'s `onChange(of:)`.
+    private var homeAwareTabSelection: Binding<AppTab> {
+        Binding(
+            get: { tabRouter.selection },
+            set: { newValue in
+                if newValue == .home {
+                    tabRouter.selectHome()
+                } else {
+                    tabRouter.selection = newValue
+                }
+            }
+        )
     }
 
     /// The Settings tab's own `NavigationStack`, bound to `settingsRouter` (see ADR-0007).

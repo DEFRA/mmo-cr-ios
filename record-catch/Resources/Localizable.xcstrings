@@ -4951,6 +4951,24 @@
         }
       }
     },
+    "home.table.row.dateNotEntered" : {
+      "comment" : "Link label for the Trip end date column when a draft has no trip end date entered yet, used in place of a bare dash so the link is readable and announced meaningfully by VoiceOver (WCAG 2.2 AA 2.4.4). Welsh needs confirmation by a Welsh speaker (see needs_review state).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "cy" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Heb ei nodi"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not entered"
+          }
+        }
+      }
+    },
     "home.table.status.amended" : {
       "comment" : "Localised text for the 'Amended' status tag in the Home records table. Matches home.help.amended.heading without the trailing colon.",
       "extractionState" : "manual",

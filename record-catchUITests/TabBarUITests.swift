@@ -2,9 +2,10 @@
 //  TabBarUITests.swift
 //  record-catchUITests
 //
-//  Journey tests for the root TabView (see ADR-0006): tab switching, tab-bar
-//  visibility on each tab's root, and the tab bar hiding while the "Create a catch
-//  record" journey is in progress and reappearing on returning to Home.
+//  Journey tests for the root TabView (see ADR-0006, amended 2026-12): tab switching, tab-bar
+//  visibility (now visible throughout, including during the "Create a catch record" journey),
+//  the Home tab always returning to the Home screen, and the in-progress record surviving a tab
+//  switch as a draft.
 //
 
 import XCTest
@@ -20,6 +21,9 @@ final class TabBarUITests: XCTestCase {
     private enum ID {
         static let createRecord = "Home.createRecordButton"
         static let selectVesselGroup = "CatchRecord.selectVessel.radioGroup"
+        static let vesselAchilles = "CatchRecord.selectVessel.option.achilles"
+        static let tripGroup = "CatchRecord.tripToday.radioGroup"
+        static let firstRowDate = "Home.table.row.0.date"
     }
 
     private enum TabLabel {
@@ -72,7 +76,7 @@ final class TabBarUITests: XCTestCase {
     }
 
     @MainActor
-    func test_tabBar_hidesDuringJourney_andReappearsOnReturnToHome() {
+    func test_tabBar_staysVisible_throughoutJourney() {
         let app = launch()
 
         let createRecord = element(app, ID.createRecord)
@@ -83,19 +87,71 @@ final class TabBarUITests: XCTestCase {
 
         let selectVesselGroup = element(app, ID.selectVesselGroup)
         XCTAssertTrue(selectVesselGroup.waitForExistence(timeout: 5))
-        XCTAssertFalse(
+        XCTAssertTrue(
             tabButton(app, TabLabel.home).isHittable,
-            "Tab bar should be hidden while the Create-a-catch-record journey is in progress"
+            "Tab bar should stay visible during the Create-a-catch-record journey (ADR-0006 amendment)"
         )
-        XCTAssertFalse(tabButton(app, TabLabel.notifications).isHittable)
-        XCTAssertFalse(tabButton(app, TabLabel.settings).isHittable)
+        XCTAssertTrue(tabButton(app, TabLabel.notifications).isHittable)
+        XCTAssertTrue(tabButton(app, TabLabel.settings).isHittable)
 
-        // Navigate back to Home via the custom header's back link.
+        // Navigate back to Home via the custom header's back link -- still works alongside the
+        // tab bar.
         let backButton = element(app, "ViewHeader.backButton")
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
 
         XCTAssertTrue(createRecord.waitForExistence(timeout: 5))
-        XCTAssertTrue(tabButton(app, TabLabel.home).isHittable, "Tab bar should reappear back on Home")
+        XCTAssertTrue(tabButton(app, TabLabel.home).isHittable, "Tab bar should remain visible back on Home")
+    }
+
+    @MainActor
+    func test_homeTab_alwaysReturnsHomeScreen_whenRetappedMidJourney() {
+        let app = launch()
+
+        element(app, ID.createRecord).tap()
+        XCTAssertTrue(element(app, ID.selectVesselGroup).waitForExistence(timeout: 5))
+
+        // Re-tap the already-selected Home tab bar item mid-journey.
+        tabButton(app, TabLabel.home).tap()
+
+        XCTAssertTrue(
+            element(app, ID.createRecord).waitForExistence(timeout: 5),
+            "Re-tapping the Home tab mid-journey should always return to the Home screen"
+        )
+    }
+
+    @MainActor
+    func test_homeTab_returnsHomeScreen_andShowsInProgressRecordAsDraft_afterSwitchingTabsAway() {
+        let app = launch()
+
+        element(app, ID.createRecord).tap()
+        let vessel = element(app, ID.vesselAchilles)
+        XCTAssertTrue(vessel.waitForExistence(timeout: 5))
+        vessel.tap()
+
+        // Vessel is now committed -- the in-progress record is persisted as a draft (see
+        // `CatchRecordHostView`'s `onChange(of: router.path)`/`CatchRecordRouter.shouldPersistDraft`).
+        XCTAssertTrue(element(app, ID.tripGroup).waitForExistence(timeout: 5))
+
+        // Navigate away mid-journey using the tab bar, rather than the in-journey back link.
+        tabButton(app, TabLabel.notifications).tap()
+        XCTAssertTrue(tabButton(app, TabLabel.home).waitForExistence(timeout: 5))
+
+        tabButton(app, TabLabel.home).tap()
+
+        // Back on the Home screen -- not resumed mid-journey.
+        XCTAssertTrue(
+            element(app, ID.createRecord).waitForExistence(timeout: 5),
+            "Returning to the Home tab after navigating away mid-journey should show the Home screen"
+        )
+
+        // The in-progress record is there as a draft (status "Draft" -- see
+        // `SubmissionStatus.unsent`'s localised label). `SubmissionStatusTag` sets an explicit
+        // combined accessibility label of "<header> status>: <status text>" (e.g.
+        // "Status: Draft" -- see its own doc comment on WCAG 2.2 AA 1.4.1), so that combined
+        // label -- not a bare "Draft" staticText -- is what XCUITest actually sees.
+        let firstRowDate = element(app, ID.firstRowDate)
+        XCTAssertTrue(firstRowDate.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Status: Draft"].waitForExistence(timeout: 5))
     }
 }

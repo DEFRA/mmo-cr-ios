@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import record_catch
 
 final class SpeciesWeightValidationTests: XCTestCase {
@@ -53,6 +54,16 @@ final class SpeciesWeightValidationTests: XCTestCase {
 
     func test_parse_wholeNumber_withDecimal_isNil() {
         XCTAssertNil(SpeciesWeightValidation.parse("12.0", precision: .wholeNumber))
+    }
+
+    // MARK: - keyboardType
+
+    func test_keyboardType_wholeNumber_isNumberPad() {
+        XCTAssertEqual(SpeciesWeightValidation.keyboardType(for: .wholeNumber), .numberPad)
+    }
+
+    func test_keyboardType_oneDecimalPlace_isDecimalPad() {
+        XCTAssertEqual(SpeciesWeightValidation.keyboardType(for: .oneDecimalPlace), .decimalPad)
     }
 
     // MARK: - requiredErrorMessage

@@ -1,6 +1,6 @@
 # ADR 0006 — Root `TabView` navigation architecture
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12 — see "Amendment" below)
 - Date: 2026-08
 - Deciders: iOS engineering
 - Context tags: navigation, architecture, native-iOS, accessibility
@@ -140,3 +140,59 @@ per `docs/design-specs/settings.md`'s deviation register.
   https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html
 - ADR-0003 (Create-a-catch-record navigation) — unchanged, cross-referenced above.
 - `docs/design-specs/settings.md` — Figma design spec for Settings + TabBar.
+
+
+## Amendment (2026-12) — tab bar stays visible throughout the journey
+
+### Context
+
+Product direction changed: the tab bar must now remain visible on every "Create a catch record"
+journey screen (not just `HomeView`), so a user can switch to Notifications/Settings — or back to
+Home — at any point mid-journey. This reverses decision #3 below (which hid the tab bar for every
+pushed `CatchRecordRoute`). Two new requirements follow directly from making the tab bar reachable
+mid-journey:
+
+1. **The Home tab always returns the Home screen.** Tapping the Home tab bar item — whether
+   switching to it from Notifications/Settings, or re-tapping it while already on Home mid-journey
+   — must show `HomeView`, not resume wherever the journey's `NavigationStack` happens to be.
+2. **The in-progress record is preserved as a draft.** Leaving a journey via the tab bar (rather
+   than completing it or explicitly discarding it) must not lose data: the in-progress record is
+   persisted and reappears as an Unsent/draft row on Home (ADR-0014), resumable via the existing
+   `DraftActionView` entry point.
+
+### Decision
+
+- **Decision #3 (tab bar hiding) is reversed.** `CatchRecordHostView`'s single
+  `.navigationDestination(for: CatchRecordRoute.self)` call site no longer applies
+  `.toolbar(.hidden, for: .tabBar)` — every journey screen now renders with the tab bar visible,
+  with no further per-screen changes needed (the same DRY, single-call-site property from the
+  original decision is preserved, just inverted).
+- **`AppTabRouter` gains a `homeTabTapToken` counter and a `selectHome()` method.** `selection`
+  alone cannot signal "the user tapped Home" when `selection` was already `.home` — SwiftUI's
+  `onChange(of:)` only fires on an actual value change. `RootTabView`'s `TabView(selection:)`
+  binding now routes every selection of `.home` through `selectHome()` (which always increments
+  the token), and other tab selections through a direct `selection` assignment.
+- **`CatchRecordHostView` observes both signals from `AppTabRouter`:**
+  - `onChange(of: tabRouter.homeTabTapToken)` calls `router.popToRoot()` on the journey's own
+    `CatchRecordRouter`, satisfying requirement 1 above without `AppTabRouter` needing to know
+    anything about the journey's navigation stack (keeping the two routers' separation of concerns
+    from decision #2, below, intact).
+  - `onChange(of: tabRouter.selection)` — whenever the new value is not `.home` — immediately
+    flushes any pending debounced draft save (`DraftAutosaver.flush(_:)`), mirroring the existing
+    `scenePhase` flush. This closes the gap a tab switch would otherwise leave: switching tabs
+    does not change `scenePhase` (the app stays `.active`), so without this the debounce window
+    (BR-SUB-008/AC14) could lose an edit made just before the user switched away.
+  - Both handlers reuse the existing `CatchRecordRouter.shouldPersistDraft(path:vessel:)` gate, so
+    an abandoned journey that never committed a vessel still never creates a stray draft row.
+
+### Consequences
+
+- The tab bar is now reachable, and the Home tab deterministically resets the journey, from any
+  point in the "Create a catch record" flow — satisfying the updated product requirement.
+- `TabBarUITests` is updated: the former
+  `test_tabBar_hidesDuringJourney_andReappearsOnReturnToHome` is replaced by a test asserting the
+  tab bar **stays visible** during the journey, plus a new test covering switch-away-then-back-to-
+  Home returning to `HomeView` with the in-progress record shown as a draft row.
+- Decisions #1, #2, #4–#6 below are otherwise unchanged: tab selection remains a single, separate,
+  non-View router; each tab still owns its own navigation state; ADR-0003 is still unaffected
+  beyond where `CatchRecordHostView` is mounted.

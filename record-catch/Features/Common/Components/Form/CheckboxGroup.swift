@@ -124,21 +124,6 @@ extension CheckboxGroup where RevealedContent == EmptyView {
     }
 }
 
-private extension View {
-    /// Indents revealed conditional content and marks it with a left rule, matching the GOV.UK
-    /// "conditionally revealing a related question" styling.
-    func revealedQuestionStyle() -> some View {
-        self
-            .padding(.leading, AppSpacing.medium)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(AppColors.borderStrong)
-                    .frame(width: 4)
-                    .accessibilityHidden(true)
-            }
-    }
-}
-
 #Preview {
     @Previewable @State var selection: Set<String> = ["seine"]
     return CheckboxGroup(

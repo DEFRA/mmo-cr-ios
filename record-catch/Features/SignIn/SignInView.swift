@@ -152,6 +152,7 @@ struct SignInView: View {
         VStack(alignment: .leading, spacing: AppSpacing.small) {
             TextInputField(
                 label: languageStore.localized("signIn.email.label"),
+                isRequired: false,
                 keyboardType: .emailAddress,
                 textInputAutocapitalization: .never,
                 autocorrectionDisabled: true,
@@ -191,6 +192,7 @@ struct SignInView: View {
             TextInputField(
                 label: languageStore.localized("signIn.password.label"),
                 isSecure: true,
+                isRequired: false,
                 secureTextContentType: .password,
                 labelColor: AppColors.textSecondary,
                 text: passwordBinding

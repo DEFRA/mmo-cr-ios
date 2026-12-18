@@ -181,6 +181,9 @@ struct RecordCatchApp: App {
                     // in), so a record queued in a previous session gets another chance to send
                     // without waiting for a connectivity-restored/foreground edge.
                     guard newPhase == .home else { return }
+                    // Every arrival at Home must land on the Home tab -- see
+                    // `AppTabRouter.resetToHome()`'s doc comment for why.
+                    tabRouter.resetToHome()
                     Task { await catchRecordSubmissionCoordinator.flushPending() }
                 }
         }

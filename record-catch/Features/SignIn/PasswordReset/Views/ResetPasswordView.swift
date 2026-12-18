@@ -86,6 +86,7 @@ struct ResetPasswordView: View {
             TextInputField(
                 label: languageStore.localized("passwordReset.email.label"),
                 hint: languageStore.localized("passwordReset.email.hint"),
+                isRequired: false,
                 keyboardType: .emailAddress,
                 textInputAutocapitalization: .never,
                 autocorrectionDisabled: true,

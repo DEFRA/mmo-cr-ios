@@ -30,32 +30,26 @@ platform :ios do
       #
       # -parallel-testing-worker-count caps how many Simulator clones xcodebuild runs concurrently.
       # The shared scheme marks test targets `parallelizable`, and by default Xcode sizes the worker
-      # pool to the host's core count. That's fine on an 8-core dev Mac, but GitHub's `macos-26`
-      # runner has only 3 cores and 7 GB RAM (see actions/runner-images spec) — running several full
-      # Simulator clones (SpringBoard, WindowServer, the test host) concurrently on that little
-      # headroom starves whichever clone draws the short straw, and *whatever test happens to be
-      # running on it at that moment* fails with an unrelated-looking "TEST EXECUTE FAILED". That's
-      # the actual cause of the sporadic single-test CI failures we've seen (a map-rendering test,
-      # then an unrelated keychain test) that never reproduce locally. Capping the worker count to 2
-      # keeps CI reliable without going fully serial; local/Xcode runs are unaffected since the
-      # scheme itself is untouched.
-      #
-      # Even at worker-count 2 the starved-clone failure above is still possible under enough
-      # contention — it's an infra-timing artefact, not a defect in whichever test happens to be
-      # running at the time. Occasionally the contention is bad enough that the post-timeout relaunch
-      # (`-test-repetition-relaunch-enabled YES`) itself stalls waiting on a Simulator boot/shutdown XPC
-      # call that never completes (seen 2026-12-18: ReferenceDataEndpointTests hit the 60s
-      # `-default-test-execution-time-allowance` and xcodebuild then produced no further output). That
-      # outer hang — not the worker count — is handled one level up, by the retry-with-watchdog loop
-      # around this lane's invocation in ios-ci.yml's "Run unit tests with coverage" step, which kills
-      # and retries a wedged `fastlane test` process rather than waiting on it indefinitely. Keep
-      # worker-count at 2 here for throughput; don't drop it to 1 to "fix" hangs — that trades a rare,
-      # now-handled infra hang for making every single run slower.
+      # pool to the host's core count. GitHub's `xcode-27` runner has only 3 cores and 7 GB RAM (see
+      # actions/runner-images spec) — running several full Simulator clones (SpringBoard, WindowServer,
+      # the test host) concurrently on that little headroom is unreliable: worker-count 2 was tried as
+      # a middle ground (2026-12-18), but produced two separate real incidents the same day — a
+      # starved clone blowing a per-test timeout and then its own recovery stalling with no further
+      # xcodebuild output, and later a second clone failing outright ("unable to connect to
+      # com.apple.instruments.deviceservice.lockdown — timed out after 120 seconds") while the whole
+      # runner VM became sluggish enough that even GitHub's own cancellation signal took several
+      # minutes to land. A retry-with-watchdog wrapper around this lane's invocation (see
+      # ios-ci.yml's "Run unit tests with coverage" step) was built to recover from exactly this, but
+      # a hang that degrades the whole runner VM is costly and slow to diagnose/verify while it's
+      # running. Worker-count is therefore fully serial (1) — slower per run, but it removes this
+      # entire class of problem outright instead of continuing to chase it. The watchdog step stays
+      # in place as defence-in-depth for any other kind of xcodebuild stall; local/Xcode runs are
+      # unaffected since the scheme itself is untouched. Revisit if CI moves to a larger-spec runner.
       #
       # `-retry-tests-on-failure` re-runs only the tests that failed, in a fresh process
-      # (`-test-repetition-relaunch-enabled YES`), so a one-off starved run doesn't fail the whole job;
+      # (`-test-repetition-relaunch-enabled YES`), so a one-off flaky test doesn't fail the whole job;
       # a genuinely broken test still fails every retry and keeps failing the build.
-      xcargs: "-test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 120 -parallel-testing-worker-count 2 -retry-tests-on-failure -test-iterations 3 -test-repetition-relaunch-enabled YES"
+      xcargs: "-test-timeouts-enabled YES -default-test-execution-time-allowance 90 -maximum-test-execution-time-allowance 180 -parallel-testing-worker-count 1 -retry-tests-on-failure -test-iterations 3 -test-repetition-relaunch-enabled YES"
     )
   end
 end

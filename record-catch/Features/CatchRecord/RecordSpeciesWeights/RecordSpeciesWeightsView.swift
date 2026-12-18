@@ -75,14 +75,13 @@ struct RecordSpeciesWeightsView: View {
             }
             .accessibilityIdentifier("\(identifierPrefix).addSpecies")
 
-            // Only shown once this gear's catch has something saved to remove (see
-            // `RecordSpeciesWeightsViewModel.hasRecordedSpecies`).
-            if viewModel.hasRecordedSpecies {
-                LinkButton(title: languageStore.localized("catchRecord.species.record.removeSpecies")) {
-                    viewModel.removeSpecies()
-                }
-                .accessibilityIdentifier("\(identifierPrefix).removeSpecies")
+            // Always shown, mirroring `SelectGearView`'s unconditional "Remove gear" link: this
+            // screen only appears once the user has at least one favourite species, so there is
+            // always something `RemoveSpeciesView` can list (see `RemoveSpeciesViewModel`).
+            LinkButton(title: languageStore.localized("catchRecord.species.record.removeSpecies")) {
+                viewModel.removeSpecies()
             }
+            .accessibilityIdentifier("\(identifierPrefix).removeSpecies")
 
             if viewModel.saveFailed {
                 errorBanner

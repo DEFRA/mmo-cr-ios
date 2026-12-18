@@ -2899,6 +2899,24 @@
         }
       }
     },
+    "catchRecord.species.remove.removeFailed" : {
+      "comment" : "Error banner shown when removing a species from favourites fails (e.g. offline) — mirrors catchRecord.gear.remove.removeFailed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "cy" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Methwyd â thynnu'r rhywogaeth hon. Gwiriwch eich cysylltiad a rhowch gynnig arall arni."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not remove this species. Check your connection and try again."
+          }
+        }
+      }
+    },
     "catchRecord.species.saveFailed" : {
       "comment" : "Error when saving species to favourites fails.",
       "extractionState" : "manual",

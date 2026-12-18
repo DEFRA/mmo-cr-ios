@@ -191,14 +191,10 @@ final class RecordSpeciesWeightsViewModel {
         ))
     }
 
-    /// Whether this gear's catch already has at least one species saved to the draft
-    /// (`draft.gearCatches[…].speciesCaught` — see ADR-0011). Gates the "Remove species" link:
-    /// there is nothing to remove until a "Save and continue" has recorded something.
-    var hasRecordedSpecies: Bool {
-        !(draft.gearCatchIndex(forGearID: gear.id).map { draft.gearCatches[$0].speciesCaught } ?? []).isEmpty
-    }
-
-    /// Routes to the Remove-species screen for this gear's recorded catch.
+    /// Routes to the Remove-species screen. Mirrors `SelectGearViewModel.removeGear()`: the link
+    /// is always available on this screen (see `RecordSpeciesWeightsView`), not gated by whether
+    /// anything has been saved to this trip's draft yet — `RemoveSpeciesViewModel` lists the
+    /// user's favourite species, the same list already shown as checkboxes here.
     func removeSpecies() {
         router.push(.removeSpecies(gear: gear, vessel: vessel, referenceNumber: referenceNumber))
     }

@@ -100,12 +100,12 @@ jobs:
         run: bundle exec fastlane build
 
       - name: Run unit tests with coverage (Fastlane)
-        # Normal runs finish in ~20-30 min at full Simulator-worker parallelism (kept at 2 in
-        # fastlane/lanes/ci.rb for speed — we deliberately do NOT drop that to fix hangs, since
-        # serialising would slow down every run just to cover a rare infra fault). GitHub's `xcode-27`
-        # runner is only 3-core/7GB, so a second Simulator clone occasionally fails outright — e.g.
-        # "unable to connect to com.apple.instruments.deviceservice.lockdown — timed out after 120
-        # seconds" (seen 2026-12-18) — and xcodebuild then stalls with zero further test output
+        # Tests run serially on the pre-booted base Simulator with no clone
+        # (`-parallel-testing-enabled NO` + `prelaunch_simulator` in fastlane/lanes/ci.rb). On
+        # GitHub's 3-core/7 GB `xcode-27` runner, creating a parallel-testing clone took ~8 min and
+        # sometimes wedged — e.g. "unable to connect to com.apple.instruments.deviceservice.lockdown
+        # — timed out after 120 seconds" (seen 2026-12-18) — and xcodebuild then stalled with zero
+        # further test output
         # instead of failing or recovering on its own. That's an infra stall, not a real test failure
         # or a slow test, so the fix is to detect "nothing is happening any more" and retry — not to
         # fail it and not to slow every normal run down.

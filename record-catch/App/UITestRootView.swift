@@ -151,19 +151,22 @@ struct UITestRootView<ProductionRoot: View>: View {
                 submissionQueue: AlwaysSucceedingCatchRecordSubmissionQueue()
             )
         } else if launchArguments.contains(.catchRecordRecordSpeciesWeights) {
-            // Seeded favourite species already recorded to the draft → "Remove species" link is
-            // shown, for UI testing that it navigates to the Remove-species screen and back.
+            // Seeded favourite species (also recorded to the draft) — the "Remove species" link is
+            // always shown on this screen, for UI testing that it navigates to the Remove-species
+            // screen and back.
             CatchRecordHostView(
                 initialRoute: .recordSpeciesWeights(gear: .seineNets, vessel: "ACHILLES", referenceNumber: "A1234520260727150815"),
                 favouriteSpecies: recordSpeciesWeightsFavouriteSpecies,
                 draft: Self.seedRemoveSpeciesDraft
             )
         } else if launchArguments.contains(.catchRecordRemoveSpecies) {
-            // Seeds straight to the Remove-species screen with two species already recorded to the
-            // draft, for UI testing the multi-select delete/cancel flow (including the "delete the
-            // last one" → Add-species routing) without driving the weights screen by hand.
+            // Seeds straight to the Remove-species screen with two favourite species already saved
+            // (also recorded to the draft, for the "delete the last one" draft-cleanup test), for
+            // UI testing the multi-select delete/cancel flow (including the "delete the last one"
+            // → Add-species routing) without driving the weights screen by hand.
             CatchRecordHostView(
                 initialRoute: .removeSpecies(gear: .seineNets, vessel: "ACHILLES", referenceNumber: "A1234520260727150815"),
+                favouriteSpecies: recordSpeciesWeightsFavouriteSpecies,
                 draft: Self.seedRemoveSpeciesDraft
             )
         } else if launchArguments.contains(.catchRecordRemoveGear) {

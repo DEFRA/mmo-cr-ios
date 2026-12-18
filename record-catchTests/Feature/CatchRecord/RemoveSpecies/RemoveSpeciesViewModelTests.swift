@@ -1,6 +1,16 @@
 import XCTest
 @testable import record_catch
 
+/// Favourite-species provider whose `removeFavourite` always throws, for the removal-failure path.
+private struct FailingFavouriteSpeciesProvider: FavouriteSpeciesProviding {
+    struct Failure: Error {}
+    private let species: [SpeciesOption]
+    init(species: [SpeciesOption]) { self.species = species }
+    func favouriteSpecies() async throws -> [SpeciesOption] { species }
+    func addFavourite(_ species: SpeciesOption) async throws {}
+    func removeFavourite(id: String) async throws { throw Failure() }
+}
+
 @MainActor
 final class RemoveSpeciesViewModelTests: XCTestCase {
 
@@ -11,55 +21,47 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
 
     private func makeSUT(
         gear: GearOption = .seineNets,
-        recordedSpecies: [SpeciesOption],
+        favourites: [SpeciesOption] = [],
         router: CatchRecordRouter,
-        draft: CatchRecordDraft? = nil
-    ) -> (sut: RemoveSpeciesViewModel, router: CatchRecordRouter, draft: CatchRecordDraft) {
-        let draft = draft ?? {
-            let draft = CatchRecordDraft()
-            draft.gearCatches = [GearCatch(gear: gear, speciesCaught: recordedSpecies)]
-            return draft
-        }()
+        draft: CatchRecordDraft = CatchRecordDraft(),
+        favouriteSpecies: FavouriteSpeciesProviding? = nil
+    ) -> (sut: RemoveSpeciesViewModel, favouriteSpecies: FavouriteSpeciesProviding) {
+        let provider = favouriteSpecies ?? StubFavouriteSpeciesProvider(initialFavourites: favourites)
         let sut = RemoveSpeciesViewModel(
             gear: gear,
             vessel: vessel,
             referenceNumber: referenceNumber,
             router: router,
+            favouriteSpecies: provider,
             draft: draft
         )
-        return (sut, router, draft)
+        return (sut, provider)
     }
 
     // MARK: - Loading
 
-    func test_init_loadsThisGearsRecordedSpecies() {
-        let (sut, _, _) = makeSUT(recordedSpecies: [cod, bass], router: CatchRecordRouter())
+    func test_loadFavourites_populatesSpecies() async {
+        let (sut, _) = makeSUT(favourites: [cod, bass], router: CatchRecordRouter())
 
-        XCTAssertEqual(sut.species.map(\.id), [cod.id, bass.id])
+        await sut.loadFavourites()
+
+        // Favourites are sorted alphabetically by name (see `StubFavouriteSpeciesProvider`), so
+        // this compares as a set rather than coupling the test to that ordering.
+        XCTAssertEqual(Set(sut.species.map(\.id)), Set([cod.id, bass.id]))
     }
 
-    func test_init_withMultipleGears_loadsOnlyMatchingGearsSpecies() {
-        let trawl = GearOption(name: "Trawl nets")
-        let draft = CatchRecordDraft()
-        draft.gearCatches = [
-            GearCatch(gear: .seineNets, speciesCaught: [cod]),
-            GearCatch(gear: trawl, speciesCaught: [bass])
-        ]
-        let sut = RemoveSpeciesViewModel(
-            gear: .seineNets,
-            vessel: vessel,
-            referenceNumber: referenceNumber,
-            router: CatchRecordRouter(),
-            draft: draft
-        )
+    func test_loadFavourites_withNoFavourites_isEmpty() async {
+        let (sut, _) = makeSUT(favourites: [], router: CatchRecordRouter())
 
-        XCTAssertEqual(sut.species.map(\.id), [cod.id])
+        await sut.loadFavourites()
+
+        XCTAssertTrue(sut.species.isEmpty)
     }
 
     // MARK: - Selection
 
     func test_toggleSelection_addsAndRemovesID() {
-        let (sut, _, _) = makeSUT(recordedSpecies: [cod, bass], router: CatchRecordRouter())
+        let (sut, _) = makeSUT(router: CatchRecordRouter())
 
         sut.toggleSelection(cod.id)
         XCTAssertTrue(sut.isSelected(cod.id))
@@ -69,7 +71,7 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
     }
 
     func test_toggleSelection_clearsExistingValidationError() {
-        let (sut, _, _) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+        let (sut, _) = makeSUT(router: CatchRecordRouter())
         sut.delete()
         XCTAssertNotNil(sut.errorKey)
 
@@ -81,7 +83,7 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
     // MARK: - Delete validation
 
     func test_delete_withNoSelection_setsErrorKey_andDoesNotShowConfirmation() {
-        let (sut, _, _) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+        let (sut, _) = makeSUT(router: CatchRecordRouter())
 
         sut.delete()
 
@@ -90,7 +92,7 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
     }
 
     func test_delete_withSelection_showsConfirmation_andClearsError() {
-        let (sut, _, _) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+        let (sut, _) = makeSUT(router: CatchRecordRouter())
         sut.toggleSelection(cod.id)
 
         sut.delete()
@@ -99,37 +101,43 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
         XCTAssertNil(sut.errorKey)
     }
 
-    func test_cancelDelete_dismissesConfirmation_withoutMutatingDraft() {
-        let (sut, router, draft) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+    func test_cancelDelete_dismissesConfirmation_withoutRemovingAnything() async {
+        let (sut, favourites) = makeSUT(favourites: [cod], router: CatchRecordRouter())
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.delete()
 
         sut.cancelDelete()
 
         XCTAssertFalse(sut.showDeleteConfirmation)
-        XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [cod.id])
-        XCTAssertTrue(router.path.isEmpty)
+        let remaining = try? await favourites.favouriteSpecies()
+        XCTAssertEqual(remaining?.map(\.id), [cod.id])
     }
 
     // MARK: - Confirm delete (species remain)
 
-    func test_confirmDelete_whenSpeciesRemain_removesOnlyTickedFromDraft() {
-        let (sut, _, draft) = makeSUT(recordedSpecies: [cod, bass], router: CatchRecordRouter())
+    func test_confirmDelete_whenSpeciesRemain_removesOnlyTickedFromFavourites() async {
+        let router = CatchRecordRouter()
+        let (sut, favourites) = makeSUT(favourites: [cod, bass], router: router)
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.delete()
 
-        sut.confirmDelete()
+        await sut.confirmDelete()
 
-        XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [bass.id])
+        let remaining = try? await favourites.favouriteSpecies()
+        XCTAssertEqual(remaining?.map(\.id), [bass.id])
         XCTAssertEqual(sut.species.map(\.id), [bass.id])
     }
 
-    func test_confirmDelete_whenSpeciesRemain_pushesRecordSpeciesWeights() {
-        let (sut, router, _) = makeSUT(recordedSpecies: [cod, bass], router: CatchRecordRouter())
+    func test_confirmDelete_whenSpeciesRemain_pushesRecordSpeciesWeights() async {
+        let router = CatchRecordRouter()
+        let (sut, _) = makeSUT(favourites: [cod, bass], router: router)
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.delete()
 
-        sut.confirmDelete()
+        await sut.confirmDelete()
 
         XCTAssertEqual(
             router.path,
@@ -137,25 +145,35 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
         )
     }
 
-    // MARK: - Confirm delete (last species removed)
-
-    func test_confirmDelete_whenLastSpeciesRemoved_emptiesDraftsSpeciesCaught() {
-        let (sut, _, draft) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+    /// Removing a species also takes it out of the current trip's already-recorded catch for this
+    /// gear, so the in-progress record never references a favourite that no longer exists.
+    func test_confirmDelete_alsoRemovesSpeciesFromCurrentDraftsGearCatch() async {
+        let router = CatchRecordRouter()
+        let draft = CatchRecordDraft()
+        draft.gearCatches = [GearCatch(gear: .seineNets, speciesCaught: [cod, bass])]
+        let (sut, _) = makeSUT(favourites: [cod, bass], router: router, draft: draft)
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.delete()
 
-        sut.confirmDelete()
+        await sut.confirmDelete()
 
-        XCTAssertTrue(draft.gearCatches.first?.speciesCaught.isEmpty ?? false)
+        XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [bass.id])
     }
 
-    func test_confirmDelete_whenLastSpeciesRemoved_pushesAddSpecies_withRecordWeightsReturnPhase() {
-        let (sut, router, _) = makeSUT(recordedSpecies: [cod], router: CatchRecordRouter())
+    // MARK: - Confirm delete (last species removed)
+
+    func test_confirmDelete_whenLastSpeciesRemoved_pushesAddSpecies_withRecordWeightsReturnPhase() async {
+        let router = CatchRecordRouter()
+        let (sut, favourites) = makeSUT(favourites: [cod], router: router)
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.delete()
 
-        sut.confirmDelete()
+        await sut.confirmDelete()
 
+        let remaining = try? await favourites.favouriteSpecies()
+        XCTAssertTrue(remaining?.isEmpty ?? false)
         XCTAssertEqual(
             router.path,
             [
@@ -167,15 +185,36 @@ final class RemoveSpeciesViewModelTests: XCTestCase {
         )
     }
 
-    func test_confirmDelete_removingMultipleTickedSpecies_leavesOnlyUntickedBehind() {
+    func test_confirmDelete_removingMultipleTickedSpecies_leavesOnlyUntickedBehind() async {
         let herring = SpeciesOption(name: "Herring (HER)")
-        let (sut, _, draft) = makeSUT(recordedSpecies: [cod, bass, herring], router: CatchRecordRouter())
+        let router = CatchRecordRouter()
+        let (sut, favourites) = makeSUT(favourites: [cod, bass, herring], router: router)
+        await sut.loadFavourites()
         sut.toggleSelection(cod.id)
         sut.toggleSelection(bass.id)
         sut.delete()
 
-        sut.confirmDelete()
+        await sut.confirmDelete()
 
-        XCTAssertEqual(draft.gearCatches.first?.speciesCaught.map(\.id), [herring.id])
+        let remaining = try? await favourites.favouriteSpecies()
+        XCTAssertEqual(remaining?.map(\.id), [herring.id])
+    }
+
+    // MARK: - Removal failure
+
+    func test_confirmDelete_whenRemovalFails_setsRemoveFailed_andDoesNotRoute() async {
+        let router = CatchRecordRouter()
+        let (sut, _) = makeSUT(
+            router: router,
+            favouriteSpecies: FailingFavouriteSpeciesProvider(species: [cod])
+        )
+        await sut.loadFavourites()
+        sut.toggleSelection(cod.id)
+        sut.delete()
+
+        await sut.confirmDelete()
+
+        XCTAssertTrue(sut.removeFailed)
+        XCTAssertTrue(router.path.isEmpty)
     }
 }

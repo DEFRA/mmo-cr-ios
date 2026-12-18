@@ -81,12 +81,12 @@ enum CatchRecordRoute: Hashable {
         gear: GearOption, vessel: String, referenceNumber: String,
         returnPhase: SpeciesReturnPhase, context: AddSpeciesContext
     )
-    /// Remove one or more previously-recorded species from this gear's catch (multi-select
-    /// checkboxes, then "Delete" with a confirmation step, or "Cancel"). Reached from "Remove
-    /// species" on `recordSpeciesWeights`, shown only once this gear has at least one recorded
-    /// species. When deleting empties this gear's species list, the journey routes to `addSpecies`
-    /// (`returnPhase: .recordWeights`) rather than back to the now-empty weights screen; otherwise
-    /// it routes back to `recordSpeciesWeights`.
+    /// Remove one or more of the user's favourite species (multi-select checkboxes, then "Save
+    /// and continue" with a confirmation step) — mirrors `removeGear` exactly. Reached from
+    /// "Remove species" on `recordSpeciesWeights`, which always shows the link (that screen only
+    /// appears once the user has at least one favourite species). When removal empties favourites
+    /// entirely, the journey routes to `addSpecies` (`returnPhase: .recordWeights`) rather than
+    /// back to the now-empty weights screen; otherwise it routes back to `recordSpeciesWeights`.
     case removeSpecies(gear: GearOption, vessel: String, referenceNumber: String)
     /// Ask whether any catch from this trip will not be landed straight away (e.g. bait or keep
     /// pots). A Yes/No radio question reached after the species weights screen; carries the display-only

@@ -119,7 +119,11 @@ jobs:
         # process group is killed, Simulator state is reset, and it's retried once in a fresh process.
         # A genuine test failure (xcodebuild's own `-retry-tests-on-failure` already retried it
         # internally and it still failed) returns a normal non-zero exit and is NOT retried here.
-        timeout-minutes: 90
+        #
+        # Budget: 2 attempts x 30 min cap + ~1 min Simulator reset must fit inside the 80 min job
+        # timeout alongside ~3 min of earlier steps and ~2 min of coverage/Sonar afterwards. With the
+        # old 40 min cap, a first attempt that hit the cap left too little time for the retry.
+        timeout-minutes: 65
         shell: bash
         run: |
           # GitHub Actions invokes `shell: bash` steps as `bash --noprofile --norc -eo pipefail {0}`,
@@ -138,7 +142,7 @@ jobs:
           readonly LOG_FILE="fastlane_test_attempt.log"
           readonly POLL_INTERVAL_SECS=15
           readonly STALL_THRESHOLD_SECS=240     # 4 min of zero new output — every test here is sub-second
-          readonly ABSOLUTE_ATTEMPT_CAP_SECS=2400  # 40 min dumb backstop regardless of the stall check
+          readonly ABSOLUTE_ATTEMPT_CAP_SECS=1800  # 30 min dumb backstop regardless of the stall check
           readonly MAX_ATTEMPTS=2
 
           attempt=1

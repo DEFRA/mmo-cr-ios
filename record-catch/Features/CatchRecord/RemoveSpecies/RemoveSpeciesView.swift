@@ -43,26 +43,6 @@ struct RemoveSpeciesView: View {
                 .environment(\.locale, languageStore.language.locale)
         }
         .task { await viewModel.loadFavourites() }
-        .confirmationDialog(
-            languageStore.localized("catchRecord.species.remove.confirm.title"),
-            isPresented: Binding(
-                get: { viewModel.showDeleteConfirmation },
-                set: { if !$0 { viewModel.cancelDelete() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(languageStore.localized("catchRecord.species.remove.confirm.confirm"), role: .destructive) {
-                Task { await viewModel.confirmDelete() }
-            }
-            .accessibilityIdentifier("\(identifierPrefix).confirmDelete")
-
-            Button(languageStore.localized("catchRecord.species.remove.confirm.cancel"), role: .cancel) {
-                viewModel.cancelDelete()
-            }
-            .accessibilityIdentifier("\(identifierPrefix).cancelDeleteConfirm")
-        } message: {
-            Text(languageStore.localized("catchRecord.species.remove.confirm.message"))
-        }
     }
 
     @ViewBuilder
@@ -109,6 +89,10 @@ struct RemoveSpeciesView: View {
             // supplied reference design (no separate "Cancel"; the system back button on the
             // navigation bar already returns to the weights screen with no changes, same as
             // `RemoveGearView`).
+            // The confirmation dialog is attached directly to "Save and continue" (rather than
+            // to the screen's `ViewTemplate` wrapper) so its anchor rect is the button itself: on
+            // regular-width layouts the system presents it as a popover pointing at the button,
+            // not floating in the middle of the screen (mirrors `DraftActionView`).
             PrimaryButton(
                 title: languageStore.localized("catchRecord.saveContinue"),
                 isDisabled: viewModel.isRemoving
@@ -116,6 +100,26 @@ struct RemoveSpeciesView: View {
                 viewModel.delete()
             }
             .accessibilityIdentifier("\(identifierPrefix).saveContinue")
+            .confirmationDialog(
+                languageStore.localized("catchRecord.species.remove.confirm.title"),
+                isPresented: Binding(
+                    get: { viewModel.showDeleteConfirmation },
+                    set: { if !$0 { viewModel.cancelDelete() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(languageStore.localized("catchRecord.species.remove.confirm.confirm"), role: .destructive) {
+                    Task { await viewModel.confirmDelete() }
+                }
+                .accessibilityIdentifier("\(identifierPrefix).confirmDelete")
+
+                Button(languageStore.localized("catchRecord.species.remove.confirm.cancel"), role: .cancel) {
+                    viewModel.cancelDelete()
+                }
+                .accessibilityIdentifier("\(identifierPrefix).cancelDeleteConfirm")
+            } message: {
+                Text(languageStore.localized("catchRecord.species.remove.confirm.message"))
+            }
         }
     }
 

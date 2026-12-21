@@ -44,30 +44,6 @@ struct SettingsView: View {
             content
                 .environment(\.locale, languageStore.language.locale)
         }
-        .confirmationDialog(
-            languageStore.localized("settings.signOut.confirm.title"),
-            isPresented: Binding(
-                get: { viewModel.showSignOutConfirmation },
-                set: { if !$0 { viewModel.cancelSignOutConfirmation() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(languageStore.localized("settings.signOut.confirm.confirm"), role: .destructive) {
-                // Resolved here (not a `SettingsViewModel` default) since the real
-                // `SwiftDataFavouritesClearing` needs this view's `modelContext`, which isn't
-                // available yet at `SettingsView.init` — mirrors `CatchRecordHostView`'s deferred
-                // `draftStore`/`favouritePorts` resolution (see ADR-0023).
-                viewModel.confirmSignOut(favouritesClearing: SwiftDataFavouritesClearing(modelContext: modelContext))
-            }
-            .accessibilityIdentifier("Settings.signOutConfirm.confirm")
-
-            Button(languageStore.localized("settings.signOut.confirm.cancel"), role: .cancel) {
-                viewModel.cancelSignOutConfirmation()
-            }
-            .accessibilityIdentifier("Settings.signOutConfirm.cancel")
-        } message: {
-            Text(languageStore.localized("settings.signOut.confirm.message"))
-        }
     }
 
     @ViewBuilder
@@ -161,12 +137,40 @@ struct SettingsView: View {
 
             Divider().overlay(AppColors.divider)
 
+            // The confirmation dialog is attached directly to the "Sign out" row (rather than
+            // to the screen's `ViewTemplate` wrapper) so its anchor rect is the row itself: on
+            // regular-width layouts the system presents it as a popover pointing at the row, not
+            // floating in the middle of the screen (mirrors `DraftActionView`).
             SettingsLinkRow(
                 title: languageStore.localized("settings.link.signOut"),
                 accessibilityIdentifier: "Settings.link.signOut",
                 number: 4
             ) {
                 viewModel.signOutTapped()
+            }
+            .confirmationDialog(
+                languageStore.localized("settings.signOut.confirm.title"),
+                isPresented: Binding(
+                    get: { viewModel.showSignOutConfirmation },
+                    set: { if !$0 { viewModel.cancelSignOutConfirmation() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(languageStore.localized("settings.signOut.confirm.confirm"), role: .destructive) {
+                    // Resolved here (not a `SettingsViewModel` default) since the real
+                    // `SwiftDataFavouritesClearing` needs this view's `modelContext`, which isn't
+                    // available yet at `SettingsView.init` — mirrors `CatchRecordHostView`'s
+                    // deferred `draftStore`/`favouritePorts` resolution (see ADR-0023).
+                    viewModel.confirmSignOut(favouritesClearing: SwiftDataFavouritesClearing(modelContext: modelContext))
+                }
+                .accessibilityIdentifier("Settings.signOutConfirm.confirm")
+
+                Button(languageStore.localized("settings.signOut.confirm.cancel"), role: .cancel) {
+                    viewModel.cancelSignOutConfirmation()
+                }
+                .accessibilityIdentifier("Settings.signOutConfirm.cancel")
+            } message: {
+                Text(languageStore.localized("settings.signOut.confirm.message"))
             }
 
         }

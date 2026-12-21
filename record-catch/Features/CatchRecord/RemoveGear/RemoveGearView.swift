@@ -37,26 +37,6 @@ struct RemoveGearView: View {
                 .environment(\.locale, languageStore.language.locale)
         }
         .task { await viewModel.loadFavourites() }
-        .confirmationDialog(
-            languageStore.localized("catchRecord.gear.remove.confirm.title"),
-            isPresented: Binding(
-                get: { viewModel.showRemoveConfirmation },
-                set: { if !$0 { viewModel.cancelRemove() } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(languageStore.localized("catchRecord.gear.remove.confirm.confirm"), role: .destructive) {
-                Task { await viewModel.confirmRemove() }
-            }
-            .accessibilityIdentifier("\(identifierPrefix).confirmRemove")
-
-            Button(languageStore.localized("catchRecord.gear.remove.confirm.cancel"), role: .cancel) {
-                viewModel.cancelRemove()
-            }
-            .accessibilityIdentifier("\(identifierPrefix).cancelRemoveConfirm")
-        } message: {
-            Text(languageStore.localized("catchRecord.gear.remove.confirm.message"))
-        }
     }
 
     @ViewBuilder
@@ -101,6 +81,10 @@ struct RemoveGearView: View {
                 errorBanner
             }
 
+            // The confirmation dialog is attached directly to "Continue" (rather than to the
+            // screen's `ViewTemplate` wrapper) so its anchor rect is the button itself: on
+            // regular-width layouts the system presents it as a popover pointing at the button,
+            // not floating in the middle of the screen (mirrors `DraftActionView`).
             PrimaryButton(
                 title: languageStore.localized("catchRecord.removeGear.continue"),
                 isDisabled: viewModel.isRemoving
@@ -108,6 +92,26 @@ struct RemoveGearView: View {
                 viewModel.submit()
             }
             .accessibilityIdentifier("\(identifierPrefix).continue")
+            .confirmationDialog(
+                languageStore.localized("catchRecord.gear.remove.confirm.title"),
+                isPresented: Binding(
+                    get: { viewModel.showRemoveConfirmation },
+                    set: { if !$0 { viewModel.cancelRemove() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(languageStore.localized("catchRecord.gear.remove.confirm.confirm"), role: .destructive) {
+                    Task { await viewModel.confirmRemove() }
+                }
+                .accessibilityIdentifier("\(identifierPrefix).confirmRemove")
+
+                Button(languageStore.localized("catchRecord.gear.remove.confirm.cancel"), role: .cancel) {
+                    viewModel.cancelRemove()
+                }
+                .accessibilityIdentifier("\(identifierPrefix).cancelRemoveConfirm")
+            } message: {
+                Text(languageStore.localized("catchRecord.gear.remove.confirm.message"))
+            }
         }
     }
 

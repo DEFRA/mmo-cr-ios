@@ -471,6 +471,7 @@ struct CatchRecordHostView: View {
                 vessel: vessel,
                 referenceNumber: referenceNumber,
                 router: router,
+                favouriteSpecies: favouriteSpecies,
                 draft: draft
             )
         default:

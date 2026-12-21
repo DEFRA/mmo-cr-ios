@@ -415,20 +415,9 @@ final class RecordSpeciesWeightsViewModelTests: XCTestCase {
 
     // MARK: - Remove species
 
-    func test_hasRecordedSpecies_isFalse_whenGearHasNoSpeciesSavedToDraft() {
-        let sut = makeSUT(favourites: [], router: CatchRecordRouter(), draft: singleGearDraft())
-
-        XCTAssertFalse(sut.hasRecordedSpecies)
-    }
-
-    func test_hasRecordedSpecies_isTrue_whenGearHasSpeciesSavedToDraft() {
-        let draft = CatchRecordDraft()
-        draft.gearCatches = [GearCatch(gear: .seineNets, speciesCaught: [cod])]
-        let sut = makeSUT(favourites: [cod], router: CatchRecordRouter(), draft: draft)
-
-        XCTAssertTrue(sut.hasRecordedSpecies)
-    }
-
+    /// Mirrors `SelectGearViewModel`'s unconditional "Remove gear" link: "Remove species" always
+    /// routes to the Remove-species screen, regardless of whether anything has been saved to this
+    /// trip's draft yet (that screen lists the user's favourite species, not the draft).
     func test_removeSpecies_pushesRemoveSpecies_forThisGear() {
         let router = CatchRecordRouter()
         let sut = makeSUT(favourites: [], router: router, draft: singleGearDraft())

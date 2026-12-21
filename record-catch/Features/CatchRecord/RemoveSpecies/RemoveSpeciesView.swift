@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// "Remove a species caught with <gear>?" — tick one or more previously-recorded species and
-/// remove them.
+/// "Remove a species caught with <gear>?" — tick one or more of the user's favourite species and
+/// remove them from favourites. Mirrors `RemoveGearView` exactly.
 ///
-/// Reached from "Remove species" on `RecordSpeciesWeightsView`, shown only once this gear's catch
-/// has at least one species saved to the draft. A single "Save and continue" button (mirrors
-/// `RemoveGearView`'s "Continue" — see the supplied reference design) validates a selection was
-/// made, then asks for destructive confirmation (mirrors `DraftActionView`'s delete-draft
-/// confirmation) before removing the ticked species from this gear's `GearCatch` entry. When that
-/// empties the gear's species list, the journey continues on the Add-species screen instead of the
-/// now-empty weights screen; otherwise it returns to the weights screen. There is no separate
-/// "Cancel" — the navigation bar's back button returns with no changes, same as `RemoveGearView`.
+/// Reached from "Remove species" on `RecordSpeciesWeightsView`, which always shows the link (that
+/// screen only appears once the user has at least one favourite species — see
+/// `RecordSpeciesWeightsViewModel.removeSpecies()`). A single "Save and continue" button (mirrors
+/// `RemoveGearView`'s "Continue") validates a selection was made, then asks for destructive
+/// confirmation (mirrors `DraftActionView`'s delete-draft confirmation) before removing the ticked
+/// species from the on-device favourites store. When that empties this gear's recorded species
+/// list, the journey continues on the Add-species screen instead of the now-empty weights screen;
+/// otherwise it returns to the weights screen. There is no separate "Cancel" — the navigation
+/// bar's back button returns with no changes, same as `RemoveGearView`.
 struct RemoveSpeciesView: View {
 
     @Environment(AppLanguageStore.self) private var languageStore
@@ -21,6 +22,7 @@ struct RemoveSpeciesView: View {
         vessel: String,
         referenceNumber: String,
         router: CatchRecordRouter,
+        favouriteSpecies: FavouriteSpeciesProviding,
         draft: CatchRecordDraft
     ) {
         _viewModel = State(wrappedValue: RemoveSpeciesViewModel(
@@ -28,6 +30,7 @@ struct RemoveSpeciesView: View {
             vessel: vessel,
             referenceNumber: referenceNumber,
             router: router,
+            favouriteSpecies: favouriteSpecies,
             draft: draft
         ))
     }
@@ -39,6 +42,7 @@ struct RemoveSpeciesView: View {
             content
                 .environment(\.locale, languageStore.language.locale)
         }
+        .task { await viewModel.loadFavourites() }
         .confirmationDialog(
             languageStore.localized("catchRecord.species.remove.confirm.title"),
             isPresented: Binding(
@@ -48,7 +52,7 @@ struct RemoveSpeciesView: View {
             titleVisibility: .visible
         ) {
             Button(languageStore.localized("catchRecord.species.remove.confirm.confirm"), role: .destructive) {
-                viewModel.confirmDelete()
+                Task { await viewModel.confirmDelete() }
             }
             .accessibilityIdentifier("\(identifierPrefix).confirmDelete")
 
@@ -97,11 +101,18 @@ struct RemoveSpeciesView: View {
                 errorAccessibilityIdentifier: "\(identifierPrefix).error"
             )
 
+            if viewModel.removeFailed {
+                errorBanner
+            }
+
             // Single primary button, mirroring `RemoveGearView`'s "Continue" — matches the
             // supplied reference design (no separate "Cancel"; the system back button on the
             // navigation bar already returns to the weights screen with no changes, same as
             // `RemoveGearView`).
-            PrimaryButton(title: languageStore.localized("catchRecord.saveContinue")) {
+            PrimaryButton(
+                title: languageStore.localized("catchRecord.saveContinue"),
+                isDisabled: viewModel.isRemoving
+            ) {
                 viewModel.delete()
             }
             .accessibilityIdentifier("\(identifierPrefix).saveContinue")
@@ -114,30 +125,43 @@ struct RemoveSpeciesView: View {
             viewModel.gear.name
         )
     }
+
+    private var errorBanner: some View {
+        let message = languageStore.localized("catchRecord.species.remove.removeFailed")
+        return HStack(alignment: .top, spacing: AppSpacing.xSmall) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(AppColors.errorRed)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(AppTypography.error)
+                .foregroundStyle(AppColors.errorRed)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(languageStore.localized("a11y.errorPrefix")) \(message)")
+        .accessibilityIdentifier("\(identifierPrefix).removeError")
+    }
 }
 
 #Preview("English") {
-    let draft = CatchRecordDraft()
-    draft.gearCatches = [GearCatch(gear: .seineNets, speciesCaught: [.atlanticCod])]
-    return RemoveSpeciesView(
+    RemoveSpeciesView(
         gear: .seineNets,
         vessel: "ACHILLES",
         referenceNumber: "A1234520260727150815",
         router: CatchRecordRouter(),
-        draft: draft
+        favouriteSpecies: StubFavouriteSpeciesProvider(initialFavourites: [.atlanticCod]),
+        draft: CatchRecordDraft()
     )
     .environment(AppLanguageStore.preview)
 }
 
 #Preview("Welsh") {
-    let draft = CatchRecordDraft()
-    draft.gearCatches = [GearCatch(gear: .seineNets, speciesCaught: [.atlanticCod])]
-    return RemoveSpeciesView(
+    RemoveSpeciesView(
         gear: .seineNets,
         vessel: "ACHILLES",
         referenceNumber: "A1234520260727150815",
         router: CatchRecordRouter(),
-        draft: draft
+        favouriteSpecies: StubFavouriteSpeciesProvider(initialFavourites: [.atlanticCod]),
+        draft: CatchRecordDraft()
     )
     .environment({
         let store = AppLanguageStore.preview
@@ -147,14 +171,13 @@ struct RemoveSpeciesView: View {
 }
 
 #Preview("Max Dynamic Type") {
-    let draft = CatchRecordDraft()
-    draft.gearCatches = [GearCatch(gear: .seineNets, speciesCaught: [.atlanticCod])]
-    return RemoveSpeciesView(
+    RemoveSpeciesView(
         gear: .seineNets,
         vessel: "ACHILLES",
         referenceNumber: "A1234520260727150815",
         router: CatchRecordRouter(),
-        draft: draft
+        favouriteSpecies: StubFavouriteSpeciesProvider(initialFavourites: [.atlanticCod]),
+        draft: CatchRecordDraft()
     )
     .environment(AppLanguageStore.preview)
     .environment(\.dynamicTypeSize, .accessibility5)
